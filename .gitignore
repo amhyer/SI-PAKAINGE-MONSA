@@ -19,8 +19,10 @@ frontend/.env.local
 *.p12
 *.pfx
 *.bks
+*.keystore
 release.keystore
 keystore.properties
+key.properties
 
 # --- Database (termasuk WAL/SHM; data produksi tidak masuk versi) ---
 server/*.db
@@ -31,11 +33,16 @@ server/*.db-shm
 uploads/
 
 # --- Artefak build / editor ---
+.gradle/
+build/
 *.log
 *-debug.log
 .DS_Store
 .vscode/
 .idea/
+
+# --- Verifikasi lokal sementara (screenshot, DB uji) ---
+.tmp_verify/
 
 # CATATAN: web_bundle/ TIDAK di-ignore — bundle ikut ter-commit agar
 # deploy server tidak membutuhkan proses build frontend.

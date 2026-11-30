@@ -18,6 +18,15 @@ val monsaEnvProps = Properties().apply {
     }
 }
 
+// Kredensial signing release disimpan di key.properties (gitignored).
+// Tanpa file ini, build release memakai debug keystore agar `assembleRelease` tetap jalan di mesin dev.
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
 fun monsaEnvValue(key: String, fallback: String = ""): String {
     val raw = monsaEnvProps.getProperty(key)?.trim()
     val value = if (!raw.isNullOrEmpty()) raw else fallback
@@ -52,6 +61,14 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -68,7 +85,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debugConfig")
+            signingConfig = if (keystorePropertiesFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debugConfig")
+            }
         }
     }
 
