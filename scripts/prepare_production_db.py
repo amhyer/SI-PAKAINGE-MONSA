@@ -141,7 +141,7 @@ def reset_for_production(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Reset database SI-PAKAINGE MONSA untuk peluncuran produksi")
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
-    parser.add_argument("--admin-email", default="admin@monsa.sch.id")
+    parser.add_argument("--admin-email", default="admin")
     parser.add_argument("--admin-password", default="")
     parser.add_argument("--tppk-contact", default="081355982195")
     parser.add_argument("--tppk-password", default="")

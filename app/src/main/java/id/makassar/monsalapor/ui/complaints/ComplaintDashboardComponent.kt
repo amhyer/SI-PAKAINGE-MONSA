@@ -25,8 +25,10 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -51,7 +53,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.makassar.monsalapor.R
+import id.makassar.monsalapor.data.CloudComplaint
 import id.makassar.monsalapor.data.ComplaintStatusFilter
+import id.makassar.monsalapor.data.SchoolRole
 import id.makassar.monsalapor.data.UiState
 
 private enum class DashboardChartFilter(val labelRes: Int, val testTag: String) {
@@ -67,19 +71,30 @@ fun ComplaintDashboardComponent(
     onFilterHistory: (ComplaintStatusFilter) -> Unit,
     onOpenForm: () -> Unit,
     modifier: Modifier = Modifier,
-    isSchoolAdmin: Boolean = false,
+    allComplaints: List<CloudComplaint> = emptyList(),
+    searchQuery: ComplaintSearchQuery = ComplaintSearchQuery(),
+    searchMatchedComplaints: List<CloudComplaint> = emptyList(),
+    onSearchQueryChange: (ComplaintSearchQuery) -> Unit = {},
+    onClearSearch: () -> Unit = {},
+    onOpenSearchResultsInHistory: () -> Unit = {},
+    principalName: String = "",
+    userRole: SchoolRole = SchoolRole.PELAPOR,
     isSchoolWideScope: Boolean = false,
     onToggleScope: (Boolean) -> Unit = {},
+    onOpenStaffManagement: (() -> Unit)? = null,
+    onFeedback: (String) -> Unit = {},
 ) {
     var selectedChartFilter by rememberSaveable { mutableStateOf(DashboardChartFilter.ALL) }
     var highlightedStatusId by rememberSaveable { mutableStateOf<String?>(null) }
     var highlightedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val canExportMonthlyPdf =
+        userRole == SchoolRole.KEPALA_SEKOLAH || userRole == SchoolRole.ADMIN_SEKOLAH
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (isSchoolAdmin) {
+        if (userRole.isStaff) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -133,7 +148,36 @@ fun ComplaintDashboardComponent(
                     ),
                     modifier = Modifier.testTag("dash_scope_mine_chip"),
                 )
+                if (userRole.canManageStaff && onOpenStaffManagement != null) {
+                    AssistChip(
+                        onClick = onOpenStaffManagement,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ManageAccounts,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.staff_manage_action),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        modifier = Modifier.testTag("dash_manage_staff_chip"),
+                    )
+                }
             }
+
+            GuruGlobalSearchBar(
+                query = searchQuery,
+                matchedComplaints = searchMatchedComplaints,
+                totalComplaints = allComplaints.size,
+                onQueryChange = onSearchQueryChange,
+                onReset = onClearSearch,
+                showQuickPreviewList = true,
+                onOpenInHistory = onOpenSearchResultsInHistory,
+            )
         }
 
         when (analyticsState) {
@@ -166,12 +210,26 @@ fun ComplaintDashboardComponent(
             is UiState.Success -> {
                 val analytics = analyticsState.data
                 if (analytics.totalCount == 0) {
-                    DashboardEmptyState(
-                        onOpenForm = onOpenForm,
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                    )
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (canExportMonthlyPdf) {
+                            MonthlyPdfExportCard(
+                                complaints = allComplaints,
+                                principalName = principalName,
+                                roleLabel = userRole.displayLabel,
+                                onFeedback = onFeedback,
+                            )
+                        }
+                        DashboardEmptyState(
+                            onOpenForm = onOpenForm,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier
@@ -201,13 +259,11 @@ fun ComplaintDashboardComponent(
                                         .background(MaterialTheme.colorScheme.secondary),
                                 )
                                 Text(
-                                    text = stringResource(
-                                        if (isSchoolAdmin && isSchoolWideScope) {
-                                            R.string.dash_admin_banner
-                                        } else {
-                                            R.string.dash_realtime_banner
-                                        },
-                                    ),
+                                    text = if (userRole.isStaff && isSchoolWideScope) {
+                                        stringResource(R.string.dash_admin_banner, userRole.displayLabel)
+                                    } else {
+                                        stringResource(R.string.dash_realtime_banner)
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
@@ -251,6 +307,15 @@ fun ComplaintDashboardComponent(
                                 value = analytics.urgentChildCount.toString(),
                                 accentColor = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        if (canExportMonthlyPdf) {
+                            MonthlyPdfExportCard(
+                                complaints = allComplaints,
+                                principalName = principalName,
+                                roleLabel = userRole.displayLabel,
+                                onFeedback = onFeedback,
                             )
                         }
 

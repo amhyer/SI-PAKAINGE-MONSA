@@ -8,12 +8,15 @@ import os
 import queue
 import smtplib
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from email.mime.text import MIMEText
 
 from complaints_lib import normalize_wa_number
+from config import _is_production_mode
 from db import now_iso, open_conn
+from security import is_safe_https_webhook
 
 
 # --- Notifikasi async (Fase 2) -------------------------------------------
@@ -23,15 +26,42 @@ _NOTIF_QUEUE = queue.Queue(maxsize=200)
 _NOTIF_WORKER = None
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "Webhook redirect diblokir demi keamanan",
+            headers,
+            fp,
+        )
+
+
+def _is_dev_loopback_env_webhook(webhook_url: str) -> bool:
+    if _is_production_mode():
+        return False
+    env_url = os.environ.get("MONSA_WEBHOOK_URL", "").strip()
+    if not env_url or webhook_url.strip() != env_url:
+        return False
+    parsed = urllib.parse.urlparse(webhook_url.strip())
+    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+
+
 def _post_webhook(webhook_url: str, payload: dict) -> bool:
     try:
+        clean_url = (webhook_url or "").strip()
+        if not clean_url:
+            return False
+        if not (is_safe_https_webhook(clean_url, resolve_dns=True) or _is_dev_loopback_env_webhook(clean_url)):
+            return False
         req = urllib.request.Request(
-            webhook_url,
+            clean_url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=4):
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        with opener.open(req, timeout=4):
             return True
     except Exception:
         return False

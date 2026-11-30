@@ -64,7 +64,12 @@ class MainActivityStartupTest {
         assertTrue(id.makassar.monsalapor.config.MonsaEnvironment.apiBaseUrl.startsWith("https://"))
         assertTrue(id.makassar.monsalapor.config.MonsaEnvironment.apkUrl.startsWith("https://"))
         assertTrue(id.makassar.monsalapor.config.MonsaEnvironment.schoolEmailFrom.contains("@"))
-        assertEquals(587, id.makassar.monsalapor.config.MonsaEnvironment.smtpPort)
         assertTrue(id.makassar.monsalapor.config.MonsaEnvironment.firestoreDatabaseId(context).isNotEmpty())
+        val recaptchaSiteKey = context.getString(R.string.recaptcha_site_key)
+        assertTrue("recaptcha_site_key must be configured for release App Check", recaptchaSiteKey.isNotBlank())
+        val buildConfigFields = BuildConfig::class.java.declaredFields.map { it.name }.toSet()
+        assertTrue("Server-only SMTP_PASS must never enter BuildConfig", "SMTP_PASS" !in buildConfigFields)
+        assertTrue("Server-only MONSA_SECRET_KEY must never enter BuildConfig", "MONSA_SECRET_KEY" !in buildConfigFields)
+        assertTrue("Server-only MONSA_WEBHOOK_URL must never enter BuildConfig", "MONSA_WEBHOOK_URL" !in buildConfigFields)
     }
 }

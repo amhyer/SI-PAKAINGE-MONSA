@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
-import { UserCheck, LogOut, School, ShieldCheck, Building2, CheckCircle2, Layers, Plus, FileDown, Camera, Trash2, Server, KeyRound, RefreshCw, Info } from 'lucide-react';
+import { UserCheck, LogOut, School, ShieldCheck, Building2, CheckCircle2, Layers, Plus, FileDown, Camera, Trash2, Server, KeyRound, RefreshCw, Info, Eye, EyeOff, UserPlus } from 'lucide-react';
 import { apiFetch, setToken, getTenantCode, setTenantCode, getApiBaseUrl, setApiBaseUrl } from '../api';
-import { CLIENT_APP_INFO, ROLES } from '../constants';
+import { getRoleMetadata, isGoogleAuthenticatedUser, isNativeAndroidPortal } from '../firebase';
+import { ADMIN_PROVISIONED_ROLES, CLIENT_APP_INFO, PUBLIC_SELF_REGISTER_ROLE } from '../constants';
+import { evaluatePasswordStrength, getPasswordWeakMessage } from '../utils/passwordStrength';
+import { validateLoginIdentifierRealtime } from '../utils/emailValidation';
+import PasswordStrengthMeter from './PasswordStrengthMeter';
+import ForgotPasswordModal from './ForgotPasswordModal';
 import MonevReportModal from './MonevReportModal';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -54,9 +59,8 @@ export default function AccountSchoolTab({
   const [fullName, setFullName] = useState('');
   const [phoneOrEmail, setPhoneOrEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('orang_tua');
-  const [studentName, setStudentName] = useState('');
-  const [studentClass, setStudentClass] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [noEnrolledChildConfirmed, setNoEnrolledChildConfirmed] = useState(false);
   const [msg, setMsg] = useState(null);
   const [loading, setLoading] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
@@ -64,25 +68,46 @@ export default function AccountSchoolTab({
 
   const [schoolForm, setSchoolForm] = useState(school || {});
   const [adminUsers, setAdminUsers] = useState([]);
+  const [newSchoolUser, setNewSchoolUser] = useState({
+    full_name: '',
+    phone_or_email: '',
+    password: '',
+    role: 'orang_tua',
+    student_name: '',
+    student_class: '',
+  });
+  const [showNewSchoolUserPw, setShowNewSchoolUserPw] = useState(false);
   const [tenants, setTenants] = useState([]);
   const [newTenant, setNewTenant] = useState({ tenant_code: '', name: '', npsn: '', level: 'SD', district: 'Kota Makassar' });
   const [monevOpen, setMonevOpen] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
   const [pwForm, setPwForm] = useState({ old_password: '', new_password: '', confirm_password: '' });
   const [pwOpen, setPwOpen] = useState(false);
+  const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState(null);
   const [resetNewPw, setResetNewPw] = useState('');
+
+  const isGoogleUser = isGoogleAuthenticatedUser(user);
+  const isNativeAndroid = isNativeAndroidPortal();
+  const isDemoDisabled = Boolean(typeof window !== 'undefined' && window.__MONSA_ENV__?.disableDemo);
+  const showDemoAccounts =
+    !isGoogleUser &&
+    !isNativeAndroid &&
+    !isDemoDisabled &&
+    Array.isArray(demoAccounts) &&
+    demoAccounts.length > 0;
+  const resolvedRoleMeta = user ? getRoleMetadata(user.role) : null;
 
   useEffect(() => {
     if (school) setSchoolForm(school);
   }, [school]);
 
   useEffect(() => {
-    if (user && user.role === 'admin_sekolah' && user.verification_status === 'verified') {
+    if (user && !isGoogleUser && user.role === 'admin_sekolah' && user.verification_status === 'verified') {
       apiFetch('/api/admin/users').then((res) => setAdminUsers(res.items || [])).catch(() => {});
       apiFetch('/api/tenants').then((res) => setTenants(res.items || [])).catch(() => {});
     }
-  }, [user]);
+  }, [user, isGoogleUser]);
 
   async function handleDemoSwitch(uid) {
     setLoading(true);
@@ -105,21 +130,100 @@ export default function AccountSchoolTab({
     }
   }
 
+  const registerPasswordStrength = evaluatePasswordStrength(password);
+  const adminNewUserPwStrength = evaluatePasswordStrength(newSchoolUser.password);
+  const authContactValidation = validateLoginIdentifierRealtime(phoneOrEmail, {
+    allowAdminUsername: mode === 'login',
+  });
+
   async function handleSubmitAuth(e) {
     e.preventDefault();
+    if (authContactValidation.isInvalid) {
+      setMsg({ type: 'error', text: authContactValidation.message });
+      onToast && onToast(authContactValidation.message, 'error');
+      return;
+    }
+    if (mode === 'register') {
+      if (!noEnrolledChildConfirmed) {
+        const txt = 'Centang pernyataan terlebih dahulu: pendaftaran baru hanya berlaku bagi pengguna yang tidak memiliki anak bersekolah di sekolah ini.';
+        setMsg({ type: 'error', text: txt });
+        onToast && onToast(txt, 'error');
+        return;
+      }
+      if (!registerPasswordStrength.isValid) {
+        const txt = getPasswordWeakMessage(registerPasswordStrength);
+        setMsg({ type: 'error', text: txt });
+        onToast && onToast(txt, 'error');
+        return;
+      }
+    }
     setLoading(true);
     setMsg(null);
     try {
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
+      const isAdminAttempt = mode === 'login' && authContactValidation.isAdminCredential;
       const payload =
         mode === 'login'
-          ? { phone_or_email: phoneOrEmail, password }
-          : { full_name: fullName, phone_or_email: phoneOrEmail, password, role, student_name: studentName, student_class: studentClass };
+          ? {
+              phone_or_email: authContactValidation.normalized || phoneOrEmail.trim(),
+              password,
+              auth_mode: isAdminAttempt ? 'admin_username' : 'email',
+            }
+          : {
+              full_name: fullName,
+              phone_or_email: phoneOrEmail.trim(),
+              password,
+              role: PUBLIC_SELF_REGISTER_ROLE.id,
+              no_enrolled_child_confirmed: true,
+            };
       const res = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) });
       setToken(res.token);
-      onAuthChange(res.user);
-      setMsg({ type: 'success', text: `Selamat datang, ${res.user.full_name}!` });
-      onToast && onToast(`Selamat datang, ${res.user.full_name}!`);
+      setPassword('');
+      setShowPassword(false);
+      setNoEnrolledChildConfirmed(false);
+      const nextUser = {
+        ...res.user,
+        auth_provider: isAdminAttempt ? 'school_admin' : 'school_email',
+      };
+      onAuthChange(nextUser);
+      setMsg({ type: 'success', text: `Selamat datang, ${nextUser.full_name}!` });
+      onToast && onToast(`Selamat datang, ${nextUser.full_name}!`);
+    } catch (err) {
+      setMsg({ type: 'error', text: err.message });
+      onToast && onToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAdminCreateUser(e) {
+    e.preventDefault();
+    if (!adminNewUserPwStrength.isValid) {
+      const txt = getPasswordWeakMessage(adminNewUserPwStrength);
+      setMsg({ type: 'error', text: txt });
+      onToast && onToast(txt, 'error');
+      return;
+    }
+    setLoading(true);
+    setMsg(null);
+    try {
+      const res = await apiFetch('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(newSchoolUser),
+      });
+      const listRes = await apiFetch('/api/admin/users');
+      setAdminUsers(listRes.items || []);
+      setNewSchoolUser({
+        full_name: '',
+        phone_or_email: '',
+        password: '',
+        role: 'orang_tua',
+        student_name: '',
+        student_class: '',
+      });
+      const txt = res.message || `Akun ${res.user?.full_name || 'baru'} berhasil dibuat oleh Admin Sekolah.`;
+      setMsg({ type: 'success', text: txt });
+      onToast && onToast(txt);
     } catch (err) {
       setMsg({ type: 'error', text: err.message });
       onToast && onToast(err.message, 'error');
@@ -240,8 +344,9 @@ export default function AccountSchoolTab({
 
   async function handleChangePassword(e) {
     e.preventDefault();
-    if (pwForm.new_password.length < 6) {
-      const txt = 'Kata sandi baru minimal 6 karakter.';
+    const newPwStrength = evaluatePasswordStrength(pwForm.new_password);
+    if (!newPwStrength.isValid) {
+      const txt = getPasswordWeakMessage(newPwStrength);
       setMsg({ type: 'error', text: txt });
       onToast && onToast(txt, 'error');
       return;
@@ -310,19 +415,45 @@ export default function AccountSchoolTab({
       )}
 
       {user ? (
-        <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
+        <div
+          className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4"
+          data-testid="authenticated-account-card"
+        >
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200">
-                {user.role.replace('_', ' ')}
-              </span>
-              <h3 className="font-bold text-base text-slate-900 mt-1.5">{user.full_name}</h3>
-              <p className="text-xs text-slate-500">{user.phone_or_email}</p>
-              {user.student_class && <p className="text-xs text-slate-600 mt-0.5">Keterangan: {user.student_class}</p>}
+            <div className="flex items-start gap-3 min-w-0">
+              {user.photo_url ? (
+                <img
+                  src={user.photo_url}
+                  alt={user.full_name}
+                  className="w-11 h-11 rounded-2xl object-cover border border-cyan-200 shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-2xl bg-[#0B2D52] text-white font-extrabold text-sm flex items-center justify-center shrink-0">
+                  {(user.full_name || user.email || 'M').trim().charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200">
+                    {user.role_label || resolvedRoleMeta?.label || String(user.role || 'Pengguna').replace(/_/g, ' ')}
+                  </span>
+                  {isGoogleUser && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> Akun Google Terverifikasi
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-bold text-base text-slate-900 mt-1.5 truncate">{user.full_name}</h3>
+                <p className="text-xs text-slate-500 truncate">{user.email || user.phone_or_email}</p>
+                {user.unit_label && <p className="text-xs text-cyan-800 font-semibold mt-0.5">{user.unit_label}</p>}
+                {user.student_class && <p className="text-xs text-slate-600 mt-0.5">Keterangan: {user.student_class}</p>}
+              </div>
             </div>
             <button
+              type="button"
               onClick={requestLogout}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5"
+              data-testid="account-signout-button"
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" /> Keluar
             </button>
@@ -334,75 +465,124 @@ export default function AccountSchoolTab({
             </div>
           )}
 
-          <div className="pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setPwOpen((v) => !v)}
-              className="text-xs font-bold text-[#0B2D52] hover:text-cyan-700 flex items-center gap-1.5"
-            >
-              <KeyRound className="w-3.5 h-3.5" /> {pwOpen ? 'Tutup Form Ubah Kata Sandi' : 'Ubah Kata Sandi Saya'}
-            </button>
-            {pwOpen && (
-              <form onSubmit={handleChangePassword} className="mt-3 space-y-2 bg-slate-50 rounded-2xl p-3 border border-slate-200">
-                <input
-                  type="password"
-                  required
-                  value={pwForm.old_password}
-                  onChange={(e) => setPwForm({ ...pwForm, old_password: e.target.value })}
-                  placeholder="Kata sandi lama"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {isGoogleUser ? (
+            <div className="pt-2 border-t border-slate-100 flex items-start gap-2 text-[11px] text-slate-600">
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                Anda masuk dengan satu pintu <strong>Google Sign-In</strong>. Keamanan kata sandi, Verifikasi 2 Langkah (2FA), dan hak akses peran dikelola otomatis melalui Akun Google &amp; Cloud Firestore sekolah.
+              </span>
+            </div>
+          ) : (
+            <div className="pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPwOpen((v) => !v)}
+                className="text-xs font-bold text-[#0B2D52] hover:text-cyan-700 flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" /> {pwOpen ? 'Tutup Form Ubah Kata Sandi' : 'Ubah Kata Sandi Saya'}
+              </button>
+              {pwOpen && (
+                <form onSubmit={handleChangePassword} className="mt-3 space-y-2 bg-slate-50 rounded-2xl p-3 border border-slate-200">
                   <input
                     type="password"
                     required
-                    minLength={6}
-                    value={pwForm.new_password}
-                    onChange={(e) => setPwForm({ ...pwForm, new_password: e.target.value })}
-                    placeholder="Kata sandi baru (min. 6 karakter)"
+                    value={pwForm.old_password}
+                    onChange={(e) => setPwForm({ ...pwForm, old_password: e.target.value })}
+                    placeholder="Kata sandi lama"
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
                   />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={pwForm.confirm_password}
-                    onChange={(e) => setPwForm({ ...pwForm, confirm_password: e.target.value })}
-                    placeholder="Ulangi kata sandi baru"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-4 py-2 rounded-xl bg-[#0B2D52] text-white text-xs font-bold"
-                >
-                  Simpan Kata Sandi Baru
-                </button>
-              </form>
-            )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={pwForm.new_password}
+                      onChange={(e) => setPwForm({ ...pwForm, new_password: e.target.value })}
+                      placeholder="Kata sandi baru (min. 8 karakter, angka & simbol)"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={pwForm.confirm_password}
+                      onChange={(e) => setPwForm({ ...pwForm, confirm_password: e.target.value })}
+                      placeholder="Ulangi kata sandi baru"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <PasswordStrengthMeter password={pwForm.new_password} testIdPrefix="pw-change" />
+                  <button
+                    type="submit"
+                    disabled={loading || !evaluatePasswordStrength(pwForm.new_password).isValid}
+                    className="px-4 py-2 rounded-xl bg-[#0B2D52] disabled:opacity-50 text-white text-xs font-bold"
+                  >
+                    Simpan Kata Sandi Baru
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      ) : isNativeAndroid ? (
+        <div
+          className="bg-white rounded-3xl p-5 border border-cyan-200 shadow-xs flex items-start gap-3"
+          data-testid="native-google-sync-card"
+        >
+          <ShieldCheck className="w-5 h-5 text-[#0E7490] shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h3 className="text-xs font-extrabold text-[#0B2D52]">
+              Autentikasi Dikelola Oleh Google Sign-In Android
+            </h3>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              Sesi akun Google Anda disinkronkan otomatis dari aplikasi utama. Formulir pendaftaran dan login manual dinonaktifkan demi keamanan satu pintu.
+            </p>
           </div>
         </div>
       ) : (
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
           <div className="flex gap-2 bg-slate-100 p-1 rounded-2xl">
             <button
-              onClick={() => setMode('login')}
-              className={`flex-1 py-2 rounded-xl text-xs font-bold ${mode === 'login' ? 'bg-white shadow-xs text-[#0B2D52]' : 'text-slate-500'}`}
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setShowPassword(false);
+              }}
+              className={`flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer ${mode === 'login' ? 'bg-white shadow-xs text-[#0B2D52]' : 'text-slate-500'}`}
             >
               Masuk Akun
             </button>
             <button
-              onClick={() => setMode('register')}
-              className={`flex-1 py-2 rounded-xl text-xs font-bold ${mode === 'register' ? 'bg-white shadow-xs text-[#0B2D52]' : 'text-slate-500'}`}
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setShowPassword(false);
+              }}
+              className={`flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer ${mode === 'register' ? 'bg-white shadow-xs text-[#0B2D52]' : 'text-slate-500'}`}
             >
-              Daftar Baru
+              Daftar Non-Wali
             </button>
           </div>
+
+          {mode === 'login' ? (
+            <div className="rounded-2xl bg-cyan-50 border border-cyan-200 p-3 text-[11px] text-[#0B2D52] leading-relaxed">
+              <strong>Info Login Akun Sekolah:</strong> Akun dan kata sandi untuk <strong>Orang Tua/Wali Murid, Siswa, Guru/TPPK, dan Kepala Sekolah</strong> dibuat langsung oleh <strong>Admin Sekolah</strong>.
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-950 leading-relaxed space-y-1">
+              <p className="font-bold">Khusus Pendaftar yang Tidak Memiliki Anak Bersekolah</p>
+              <p>
+                Pendaftaran mandiri hanya berlaku bagi <strong>Masyarakat Umum</strong> yang tidak memiliki anak di sekolah ini. Jika anak Anda bersekolah di sini, silakan login memakai akun &amp; kata sandi yang dibuat oleh <strong>Admin Sekolah</strong>.
+              </p>
+            </div>
+          )}
 
           <form onSubmit={handleSubmitAuth} className="space-y-3">
             {mode === 'register' && (
               <>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-700">
+                  <span className="font-bold text-[#0B2D52]">Peran Pendaftar:</span> {PUBLIC_SELF_REGISTER_ROLE.label}
+                </div>
                 <input
                   type="text"
                   value={fullName}
@@ -411,89 +591,144 @@ export default function AccountSchoolTab({
                   required
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
                 />
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs bg-white"
-                >
-                  {ROLES.map((r) => (
-                    <option key={r.id} value={r.id}>{r.label} — {r.desc}</option>
-                  ))}
-                </select>
-                {(role === 'orang_tua' || role === 'siswa') && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Nama Siswa (Opsional)"
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={studentClass}
-                      onChange={(e) => setStudentClass(e.target.value)}
-                      placeholder="Kelas (mis. 4B)"
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
-                  </div>
-                )}
               </>
             )}
 
-            <input
-              type="text"
-              value={phoneOrEmail}
-              onChange={(e) => setPhoneOrEmail(e.target.value)}
-              placeholder="No. HP atau Email"
-              required
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-            />
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Kata Sandi"
-              required
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-            />
+            <div>
+              <input
+                type="text"
+                value={phoneOrEmail}
+                onChange={(e) => {
+                  setPhoneOrEmail(e.target.value);
+                  if (msg?.type === 'error') setMsg(null);
+                }}
+                placeholder={mode === 'login' ? 'admin (Admin) atau email terdaftar' : 'Email terdaftar Anda'}
+                required
+                autoComplete="username"
+                aria-invalid={authContactValidation.isInvalid}
+                aria-describedby={authContactValidation.isInvalid ? 'account-auth-contact-error' : undefined}
+                data-testid="account-auth-contact-input"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 ${
+                  authContactValidation.isInvalid
+                    ? 'border-rose-400 focus:ring-rose-300'
+                    : authContactValidation.isValid
+                      ? 'border-emerald-400 focus:ring-emerald-200'
+                      : 'border-slate-200 focus:ring-[#0E7490]'
+                }`}
+              />
+              {authContactValidation.isInvalid && (
+                <p
+                  id="account-auth-contact-error"
+                  role="alert"
+                  data-testid="account-login-email-error"
+                  className="mt-1 text-[11px] font-semibold text-rose-700"
+                >
+                  {authContactValidation.message}
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'register' ? 'Kata Sandi (min. 8 karakter, angka & simbol)' : 'Kata Sandi'}
+                  required
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  data-testid="account-auth-password-input"
+                  className={`w-full rounded-xl border pl-3.5 pr-12 py-2.5 text-xs ${
+                    mode === 'register' && password && !registerPasswordStrength.isValid
+                      ? 'border-rose-400'
+                      : 'border-slate-200'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                  aria-pressed={showPassword}
+                  title={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                  data-testid="account-auth-password-toggle"
+                  className={`absolute right-1 top-1/2 -translate-y-1/2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg transition cursor-pointer ${
+                    showPassword
+                      ? 'text-[#0E7490] bg-cyan-50 hover:bg-cyan-100'
+                      : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {mode === 'login' && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setForgotPasswordOpen(true)}
+                    data-testid="account-forgot-password-trigger"
+                    className="text-[11px] font-bold text-[#0E7490] hover:text-[#0B2D52] underline cursor-pointer py-1"
+                  >
+                    Lupa Kata Sandi?
+                  </button>
+                </div>
+              )}
+              {mode === 'register' && (
+                <PasswordStrengthMeter password={password} testIdPrefix="account-register-pw" />
+              )}
+            </div>
+            {mode === 'register' && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={noEnrolledChildConfirmed}
+                  onChange={(e) => setNoEnrolledChildConfirmed(e.target.checked)}
+                  data-testid="account-register-non-parent-checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0B2D52] focus:ring-[#0E7490]"
+                />
+                <span>
+                  Saya menyatakan <strong>tidak memiliki anak yang bersekolah</strong> di UPTD SPF SDN Unggulan Mongisidi 1 Makassar (Pendaftar Masyarakat Umum).
+                </span>
+              </label>
+            )}
             <button
               type="submit"
-              disabled={loading}
-              className="w-full py-2.5 rounded-2xl bg-[#0B2D52] text-white text-xs font-bold"
+              disabled={loading || (mode === 'register' && (!registerPasswordStrength.isValid || !noEnrolledChildConfirmed))}
+              data-testid="account-auth-submit-button"
+              className="w-full py-2.5 rounded-2xl bg-[#0B2D52] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
             >
-              {mode === 'login' ? 'Masuk ke SI-PAKAINGE MONSA' : 'Daftar & Masuk'}
+              {mode === 'login' ? 'Masuk ke SI-PAKAINGE MONSA' : 'Daftar Sebagai Masyarakat Umum'}
             </button>
           </form>
         </div>
       )}
 
-      {/* Demo 1-tap role switcher */}
-      <div className="bg-white rounded-3xl p-4 border border-slate-200 space-y-2.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-            <UserCheck className="w-4 h-4 text-cyan-700" /> Akun Uji Coba Semua Peran (1-Ketuk / Login Manual)
-          </p>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-            Sandi Login Manual: <code>demo123</code>
-          </span>
+      {/* Demo 1-tap role switcher — hidden for Google-authenticated users, native Android, and production builds */}
+      {showDemoAccounts && (
+        <div className="bg-white rounded-3xl p-4 border border-slate-200 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <UserCheck className="w-4 h-4 text-cyan-700" /> Akun Uji Coba Semua Peran (1-Ketuk / Login Manual)
+            </p>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+              Sandi Login Manual: <code>demo123</code>
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {(demoAccounts || []).map((acc) => (
+              <button
+                key={acc.id}
+                onClick={() => handleDemoSwitch(acc.id)}
+                disabled={loading}
+                className={`text-left p-3 rounded-2xl border transition ${
+                  user?.id === acc.id ? 'border-[#0B2D52] bg-cyan-50/70' : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">{acc.full_name}</p>
+                <p className="text-[11px] text-slate-500">{acc.role.replace('_', ' ')} · {acc.phone_or_email}</p>
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {(demoAccounts || []).map((acc) => (
-            <button
-              key={acc.id}
-              onClick={() => handleDemoSwitch(acc.id)}
-              disabled={loading}
-              className={`text-left p-3 rounded-2xl border transition ${
-                user?.id === acc.id ? 'border-[#0B2D52] bg-cyan-50/70' : 'border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <p className="text-xs font-bold text-slate-900">{acc.full_name}</p>
-              <p className="text-[11px] text-slate-500">{acc.role.replace('_', ' ')} · {acc.phone_or_email}</p>
-            </button>
-          ))}
-        </div>
-      </div>
+      )}
 
       {/* Staff / Admin PEKPPP Monev Export */}
       {user && ['tppk_piket', 'admin_sekolah'].includes(user.role) && user.verification_status === 'verified' && (
@@ -768,81 +1003,191 @@ export default function AccountSchoolTab({
             </form>
           </div>
 
-          <div className="bg-white rounded-3xl p-4 border border-slate-200 space-y-2.5">
-            <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-700" /> Verifikasi Akun Petugas Sekolah
-            </h4>
-            {adminUsers.map((au) => (
-              <div key={au.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-2xl p-2.5 text-xs">
-                <div>
-                  <p className="font-bold text-slate-800">{au.full_name}</p>
-                  <p className="text-[11px] text-slate-500">{au.role.replace('_', ' ')} · {au.verification_status}</p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetTarget(au);
-                      setResetNewPw('');
-                    }}
-                    className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold"
-                  >
-                    Reset Sandi
-                  </button>
-                  {au.verification_status !== 'verified' ? (
-                    <button
-                      type="button"
-                      onClick={() => requestVerifyStaff(au, 'verified')}
-                      className="px-3 py-1 rounded-xl bg-emerald-600 text-white text-[11px] font-bold"
-                    >
-                      Verifikasi
-                    </button>
-                  ) : (
-                    <>
-                      <span className="text-emerald-700 font-bold text-[11px] flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Aktif
-                      </span>
-                      {au.id !== user.id && (
-                        <button
-                          type="button"
-                          onClick={() => requestVerifyStaff(au, 'pending')}
-                          className="px-2 py-0.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold"
-                        >
-                          Tangguhkan
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
+          {isGoogleUser ? (
+            <div className="bg-white rounded-3xl p-4 border border-cyan-200 space-y-2">
+              <h4 className="text-xs font-bold text-[#0B2D52] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" /> Manajemen Akses Admin, Kepala Sekolah &amp; Guru (Firestore RBAC)
+              </h4>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Pendaftaran, verifikasi, dan pencabutan hak akses staf dilakukan melalui menu <strong>Kelola Akses Sekolah</strong> (ikon akun di bilah atas aplikasi Android) yang terhubung langsung ke koleksi <code>schoolStaffRoles</code> di Cloud Firestore.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-3xl p-4 border border-slate-200 space-y-3">
+              <div className="space-y-1">
+                <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <UserPlus className="w-4 h-4 text-[#0E7490]" /> Buat Akun &amp; Kata Sandi Sekolah (Khusus Admin)
+                </h4>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Admin Sekolah membuatkan akun beserta kata sandi untuk <strong>Orang Tua/Wali Murid, Siswa, Guru/TPPK, dan Kepala Sekolah</strong> agar dapat langsung masuk di form Login.
+                </p>
               </div>
-            ))}
-            {resetTarget && (
-              <form onSubmit={handleAdminResetPassword} className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
-                <p className="text-xs font-bold text-amber-950">Reset Kata Sandi: {resetTarget.full_name}</p>
-                <div className="flex gap-2">
+
+              <form
+                onSubmit={handleAdminCreateUser}
+                data-testid="admin-create-user-form"
+                className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     required
-                    minLength={6}
-                    value={resetNewPw}
-                    onChange={(e) => setResetNewPw(e.target.value)}
-                    placeholder="Kata sandi sementara baru (min. 6 karakter)"
-                    className="flex-1 rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs"
+                    value={newSchoolUser.full_name}
+                    onChange={(e) => setNewSchoolUser({ ...newSchoolUser, full_name: e.target.value })}
+                    placeholder="Nama Lengkap (mis. Ibu Rahma)"
+                    data-testid="admin-create-fullname"
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
                   />
-                  <button type="submit" disabled={loading} className="px-3 py-1.5 rounded-xl bg-amber-700 text-white text-xs font-bold">
-                    Simpan
-                  </button>
+                  <input
+                    type="text"
+                    required
+                    value={newSchoolUser.phone_or_email}
+                    onChange={(e) => setNewSchoolUser({ ...newSchoolUser, phone_or_email: e.target.value })}
+                    placeholder="Email atau No. HP Login"
+                    data-testid="admin-create-contact"
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <select
+                  value={newSchoolUser.role}
+                  onChange={(e) => setNewSchoolUser({ ...newSchoolUser, role: e.target.value })}
+                  data-testid="admin-create-role"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                >
+                  {ADMIN_PROVISIONED_ROLES.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+
+                {(newSchoolUser.role === 'orang_tua' || newSchoolUser.role === 'siswa') && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={newSchoolUser.student_name}
+                      onChange={(e) => setNewSchoolUser({ ...newSchoolUser, student_name: e.target.value })}
+                      placeholder="Nama Siswa (Opsional)"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={newSchoolUser.student_class}
+                      onChange={(e) => setNewSchoolUser({ ...newSchoolUser, student_class: e.target.value })}
+                      placeholder="Kelas Siswa (mis. Kelas IV-B)"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                )}
+
+                <div className="relative">
+                  <input
+                    type={showNewSchoolUserPw ? 'text' : 'password'}
+                    required
+                    value={newSchoolUser.password}
+                    onChange={(e) => setNewSchoolUser({ ...newSchoolUser, password: e.target.value })}
+                    placeholder="Buat Kata Sandi Akun (min. 8 karakter, angka & simbol)"
+                    data-testid="admin-create-password"
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-10 py-2 text-xs"
+                  />
                   <button
                     type="button"
-                    onClick={() => setResetTarget(null)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold"
+                    onClick={() => setShowNewSchoolUserPw((prev) => !prev)}
+                    aria-label={showNewSchoolUserPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
-                    Batal
+                    {showNewSchoolUserPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+
+                <PasswordStrengthMeter password={newSchoolUser.password} testIdPrefix="admin-create-pw" />
+
+                <button
+                  type="submit"
+                  disabled={loading || !adminNewUserPwStrength.isValid}
+                  data-testid="admin-create-submit"
+                  className="px-4 py-2 rounded-xl bg-[#0B2D52] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Buat Akun &amp; Kata Sandi
+                </button>
               </form>
-            )}
-          </div>
+
+              <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" /> Daftar &amp; Verifikasi Akun Terdaftar
+              </h4>
+              {adminUsers.map((au) => (
+                <div key={au.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-2xl p-2.5 text-xs">
+                  <div>
+                    <p className="font-bold text-slate-800">{au.full_name}</p>
+                    <p className="text-[11px] text-slate-500">{au.role.replace('_', ' ')} · {au.verification_status}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetTarget(au);
+                        setResetNewPw('');
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold"
+                    >
+                      Reset Sandi
+                    </button>
+                    {au.verification_status !== 'verified' ? (
+                      <button
+                        type="button"
+                        onClick={() => requestVerifyStaff(au, 'verified')}
+                        className="px-3 py-1 rounded-xl bg-emerald-600 text-white text-[11px] font-bold"
+                      >
+                        Verifikasi
+                      </button>
+                    ) : (
+                      <>
+                        <span className="text-emerald-700 font-bold text-[11px] flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Aktif
+                        </span>
+                        {au.id !== user.id && (
+                          <button
+                            type="button"
+                            onClick={() => requestVerifyStaff(au, 'pending')}
+                            className="px-2 py-0.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold"
+                          >
+                            Tangguhkan
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {resetTarget && (
+                <form onSubmit={handleAdminResetPassword} className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+                  <p className="text-xs font-bold text-amber-950">Reset Kata Sandi: {resetTarget.full_name}</p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      minLength={6}
+                      value={resetNewPw}
+                      onChange={(e) => setResetNewPw(e.target.value)}
+                      placeholder="Kata sandi sementara baru (min. 6 karakter)"
+                      className="flex-1 rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                    <button type="submit" disabled={loading} className="px-3 py-1.5 rounded-xl bg-amber-700 text-white text-xs font-bold">
+                      Simpan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResetTarget(null)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -960,6 +1305,13 @@ export default function AccountSchoolTab({
       )}
 
       <MonevReportModal open={monevOpen} onClose={() => setMonevOpen(false)} school={school} onToast={onToast} />
+
+      <ForgotPasswordModal
+        open={forgotPasswordOpen}
+        initialEmail={phoneOrEmail}
+        onClose={() => setForgotPasswordOpen(false)}
+        onToast={onToast}
+      />
 
       <ConfirmModal
         open={Boolean(confirmState)}

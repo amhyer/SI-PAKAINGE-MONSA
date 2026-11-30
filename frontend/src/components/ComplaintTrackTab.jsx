@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Search,
   Star,
@@ -18,13 +18,29 @@ import {
   KeyRound,
   Camera,
   Trash2,
+  Database,
+  WifiOff,
+  Printer,
 } from 'lucide-react';
 import { apiFetch } from '../api';
-import { DISABILITY_TYPES, STATUS_STEPS, STATUS_STYLE } from '../constants';
+import { DISABILITY_TYPES, STATUS_STEPS } from '../constants';
 import { computeComplaintSla, computeSlaSummary } from '../utils/sla';
 import MonevReportModal from './MonevReportModal';
 import { ConfirmModal } from './ConfirmModal';
 import EvaluationPanel from './EvaluationPanel';
+import { FcmStatusCard } from './FcmStatusCard';
+import { useComplaintStatusTransitions } from '../utils/statusTransition';
+import {
+  AnimatedStatusBadge,
+  AnimatedStatusStepper,
+  StatusTransitionNotice,
+} from './AnimatedStatusBadge';
+import { broadcastStatusUpdateNotification } from '../utils/fcmMessaging';
+import {
+  downloadComplaintStatusSummaryPdf,
+  printComplaintStatusSummaryPdf,
+} from '../utils/complaintStatusSummaryPdf';
+import AdminExportViewPdfModal from './AdminExportViewPdfModal';
 
 function compressResolutionPhoto(file) {
   return new Promise((resolve, reject) => {
@@ -61,6 +77,18 @@ export default function ComplaintTrackTab({
   user,
   school,
   complaints,
+  isOnline = true,
+  pendingOfflineItems = [],
+  firestorePendingWrites = [],
+  isSyncingOffline = false,
+  onSyncOffline,
+  onDeletePendingOffline,
+  fcmState = null,
+  enablingFcm = false,
+  onEnableFcm,
+  onTestFcm,
+  firestoreNotifLogs = [],
+  onMarkFirestoreNotifsRead,
   presetFilter,
   presetSubTab,
   presetGuestLink,
@@ -93,6 +121,7 @@ export default function ComplaintTrackTab({
     }
   });
   const [monevOpen, setMonevOpen] = useState(false);
+  const [adminViewPdfOpen, setAdminViewPdfOpen] = useState(false);
   const [notifLogs, setNotifLogs] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
@@ -102,7 +131,18 @@ export default function ComplaintTrackTab({
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const isStaff = user && ['tppk_piket', 'admin_sekolah'].includes(user.role) && user.verification_status === 'verified';
+  const canExportAdminViewPdf = Boolean(
+    user &&
+      ['admin_sekolah', 'kepala_sekolah', 'tppk_piket', 'guru', 'staf_pengaduan'].includes(user.role) &&
+      user.verification_status !== 'pending' &&
+      user.verification_status !== 'rejected'
+  );
   const slaHours = Number(school?.sla_hours || 24);
+  const getTicketKey = useCallback((c) => String(c?.id || ''), []);
+  const { transitionsByKey, triggerManualTransition } = useComplaintStatusTransitions(
+    complaints,
+    getTicketKey
+  );
 
   useEffect(() => {
     const id = setInterval(() => setNowTick(Date.now()), 60000);
@@ -204,9 +244,7 @@ export default function ComplaintTrackTab({
               HASIL QR / LACAK PIN
             </span>
             <span className="text-xs font-extrabold text-[#0B2D52]">{guestTicket.ticket_code}</span>
-            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${STATUS_STYLE[guestTicket.status] || 'bg-slate-100'}`}>
-              {guestTicket.status}
-            </span>
+            <AnimatedStatusBadge status={guestTicket.status} useDetailedLabel />
             {guestTicket.child_mode ? (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300">
                 DARURAT MODE ANAK
@@ -317,9 +355,125 @@ export default function ComplaintTrackTab({
     </div>
   ) : null;
 
+  const pendingIndexedDbCard = pendingOfflineItems.length > 0 ? (
+    <div
+      data-testid="track-indexeddb-pending-card"
+      className="bg-amber-50/90 border-2 border-amber-300 rounded-3xl p-4 space-y-2.5 shadow-2xs"
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Database className="w-4 h-4 text-amber-800 shrink-0" />
+          <div>
+            <p className="text-xs font-extrabold text-amber-950">
+              Laporan Tersimpan Lokal di IndexedDB ({pendingOfflineItems.length})
+            </p>
+            <p className="text-[10px] text-amber-900">
+              {isOnline
+                ? 'Koneksi kembali aktif — siap dikirim otomatis ke server sekolah.'
+                : 'Mode offline aktif — akan disinkronkan otomatis saat internet tersambung.'}
+            </p>
+          </div>
+        </div>
+        {isOnline && onSyncOffline && (
+          <button
+            type="button"
+            disabled={isSyncingOffline}
+            onClick={onSyncOffline}
+            className="px-3 py-1.5 rounded-xl bg-[#0B2D52] hover:bg-[#0F4C75] disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+            {isSyncingOffline ? 'Menyinkronkan…' : 'Sinkronkan'}
+          </button>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        {pendingOfflineItems.map((item) => (
+          <div
+            key={item.local_id}
+            className="bg-white rounded-2xl p-2.5 border border-amber-200 flex items-start justify-between gap-2 text-xs"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-mono font-extrabold text-[#0B2D52] text-[11px]">
+                  {item.local_ticket_code}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  <WifiOff className="w-2.5 h-2.5" />
+                  {item.sync_status === 'syncing' ? 'Menyinkronkan…' : 'Menunggu Sinkron (IndexedDB)'}
+                </span>
+              </div>
+              <p className="text-[11px] font-bold text-slate-900">{item.payload?.category || 'Pengaduan Sekolah'}</p>
+              <p className="text-[11px] text-slate-600 line-clamp-2">{item.payload?.description}</p>
+            </div>
+            {onDeletePendingOffline && item.sync_status !== 'syncing' && (
+              <button
+                type="button"
+                onClick={() => onDeletePendingOffline(item.local_id)}
+                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer"
+                aria-label={`Hapus laporan lokal ${item.local_ticket_code}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  ) : null;
+
+  const pendingFirestoreCard = firestorePendingWrites.length > 0 ? (
+    <div
+      data-testid="track-firestore-pending-card"
+      className="bg-cyan-50/90 border-2 border-cyan-300 rounded-3xl p-4 space-y-2.5 shadow-2xs"
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Database className="w-4 h-4 text-[#0B2D52] shrink-0" />
+          <div>
+            <p className="text-xs font-extrabold text-[#0B2D52]">
+              Antrean Offline Firestore Persistent Storage ({firestorePendingWrites.length})
+            </p>
+            <p className="text-[10px] text-cyan-900">
+              {isOnline
+                ? 'Koneksi kembali aktif — Firestore sedang menyinkronkan laporan otomatis ke Cloud…'
+                : 'Mode offline aktif — tersimpan aman di cache Firestore dan akan otomatis sinkron saat online.'}
+            </p>
+          </div>
+        </div>
+        <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+          {isOnline ? 'Sinkronisasi Otomatis…' : 'Menunggu Sinyal'}
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        {firestorePendingWrites.map((item) => (
+          <div
+            key={item.id}
+            className="bg-white rounded-2xl p-2.5 border border-cyan-200 flex items-start justify-between gap-2 text-xs"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-mono font-extrabold text-[#0B2D52] text-[11px]">
+                  {item.ticket_code}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  <WifiOff className="w-2.5 h-2.5" />
+                  Menunggu Sinkron (Firestore)
+                </span>
+              </div>
+              <p className="text-[11px] font-bold text-slate-900">{item.category || 'Pengaduan Sekolah'}</p>
+              <p className="text-[11px] text-slate-600 line-clamp-2">{item.description}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  ) : null;
+
   if (!user) {
     return (
       <div className="space-y-4">
+        {pendingFirestoreCard}
+        {pendingIndexedDbCard}
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -433,11 +587,25 @@ export default function ComplaintTrackTab({
 
   async function executeStaffUpdate(cid) {
     setSaving(true);
+    const previousComplaint = complaints.find((item) => item.id === cid);
     try {
       const res = await apiFetch(`/api/complaints/${cid}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: nextStatus, staff_note: staffNote, resolution_photo: resolutionPhoto }),
       });
+      if (previousComplaint && nextStatus && previousComplaint.status !== nextStatus) {
+        triggerManualTransition(String(cid), previousComplaint.status, nextStatus);
+        broadcastStatusUpdateNotification({
+          complaintId: String(cid),
+          ticketCode: res.item?.ticket_code || previousComplaint.ticket_code || '',
+          category: res.item?.category || previousComplaint.category || 'Pengaduan Sekolah',
+          previousStatus: previousComplaint.status,
+          newStatus: nextStatus,
+          responderRole: user?.role_label || 'Admin Sekolah',
+          staffResponse: staffNote,
+          targetUserId: previousComplaint.userId || previousComplaint.user_id || '',
+        });
+      }
       setEditingId(null);
       setResolutionPhoto('');
       if (res?.reporter_notification) {
@@ -454,9 +622,30 @@ export default function ComplaintTrackTab({
     }
   }
 
+  const combinedNotifLogs = [
+    ...firestoreNotifLogs.map((n) => ({
+      id: `fs_${n.id}`,
+      rawId: n.id,
+      summary: n.title || `Status ${n.ticketCode} -> ${n.newStatus}`,
+      staff_note_snapshot: n.message,
+      is_read: Boolean(n.read),
+      created_at: (n.created_at || '').slice(0, 16).replace('T', ' '),
+      source: 'firestore',
+    })),
+    ...notifLogs,
+  ];
+  const combinedUnreadCount =
+    unreadCount + firestoreNotifLogs.filter((n) => !n.read).length;
+
   async function markAllNotifsRead() {
     try {
-      await apiFetch('/api/notifications/read', { method: 'POST', body: JSON.stringify({}) });
+      await apiFetch('/api/notifications/read', { method: 'POST', body: JSON.stringify({}) }).catch(
+        () => {}
+      );
+      const unreadFsIds = firestoreNotifLogs.filter((n) => !n.read).map((n) => n.id);
+      if (unreadFsIds.length > 0 && onMarkFirestoreNotifsRead) {
+        await onMarkFirestoreNotifsRead(unreadFsIds);
+      }
       await fetchNotifications();
       onRefresh();
       onToast && onToast('Semua pemberitahuan ditandai sudah dibaca.');
@@ -495,6 +684,8 @@ export default function ComplaintTrackTab({
 
   return (
     <div className="space-y-3">
+      {pendingFirestoreCard}
+      {pendingIndexedDbCard}
       {guestTicketCard}
       {/* Sub-Tab Switcher untuk Pelapor: Tiket Pengaduan vs Form Penilaian App & Respon Sekolah */}
       {!isStaff && (
@@ -644,16 +835,25 @@ export default function ComplaintTrackTab({
         </div>
       )}
 
-      {!isStaff && notifLogs.length > 0 && (
+      {!isStaff && fcmState && (
+        <FcmStatusCard
+          fcmState={fcmState}
+          enabling={enablingFcm}
+          onEnableNotifications={onEnableFcm}
+          onTestNotification={onTestFcm}
+        />
+      )}
+
+      {!isStaff && combinedNotifLogs.length > 0 && (
         <div className="bg-gradient-to-br from-emerald-50 to-cyan-50 rounded-3xl p-4 border border-emerald-200 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bell className="w-4 h-4 text-emerald-700" />
               <p className="text-xs font-extrabold text-emerald-950">
-                Pemberitahuan Tindak Lanjut Sekolah {unreadCount > 0 ? `(${unreadCount} Baru)` : ''}
+                Pemberitahuan Tindak Lanjut Sekolah {combinedUnreadCount > 0 ? `(${combinedUnreadCount} Baru)` : ''}
               </p>
             </div>
-            {unreadCount > 0 && (
+            {combinedUnreadCount > 0 && (
               <button
                 onClick={markAllNotifsRead}
                 className="px-2.5 py-1 rounded-xl bg-emerald-700 text-white text-[10px] font-bold"
@@ -663,7 +863,7 @@ export default function ComplaintTrackTab({
             )}
           </div>
           <div className="space-y-2">
-            {notifLogs.slice(0, 5).map((n) => (
+            {combinedNotifLogs.slice(0, 5).map((n) => (
               <div
                 key={n.id}
                 className={`rounded-2xl p-2.5 border text-xs ${
@@ -773,6 +973,67 @@ export default function ComplaintTrackTab({
             </button>
           ))}
         </div>
+
+        {/* Dokumentasi Laporan Sekolah: Cetak & Unduh Ringkasan Status Pengaduan PDF (jsPDF) */}
+        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-bold text-slate-600">
+            Ringkasan Status ({filtered.length} laporan · Filter: {filterStatus})
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="print-status-summary-pdf-btn"
+              onClick={() => {
+                const res = printComplaintStatusSummaryPdf({
+                  complaints: filtered,
+                  school,
+                  filterLabel: filterStatus,
+                  preparedBy: user?.full_name || 'Pengguna SI-PAKAINGE MONSA',
+                });
+                onToast &&
+                  onToast(
+                    res.mode === 'browser_print'
+                      ? 'Pratinjau cetak PDF ringkasan status pengaduan dibuka.'
+                      : `Ringkasan PDF berhasil disiapkan (${res.filename}).`
+                  );
+              }}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-[#0B2D52] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#0E7490]" /> Cetak PDF
+            </button>
+            <button
+              type="button"
+              data-testid="download-status-summary-pdf-btn"
+              onClick={() => {
+                const res = downloadComplaintStatusSummaryPdf({
+                  complaints: filtered,
+                  school,
+                  filterLabel: filterStatus,
+                  preparedBy: user?.full_name || 'Pengguna SI-PAKAINGE MONSA',
+                });
+                onToast &&
+                  onToast(
+                    res.mode === 'android_bridge'
+                      ? `Ringkasan PDF (${filtered.length} laporan) siap disimpan di perangkat.`
+                      : `Ringkasan status pengaduan PDF diunduh (${res.filename}).`
+                  );
+              }}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0B2D52] hover:bg-[#0F4C75] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5 text-amber-300" /> Unduh Ringkasan PDF
+            </button>
+            {canExportAdminViewPdf && (
+              <button
+                type="button"
+                data-testid="track-admin-export-view-pdf-btn"
+                onClick={() => setAdminViewPdfOpen(true)}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-300 text-[#0B2D52] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#0E7490]" /> Format Rapat &amp; Arsip
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
@@ -806,7 +1067,6 @@ export default function ComplaintTrackTab({
         </div>
       ) : (
         filtered.map((c) => {
-          const stepIndex = Math.max(0, STATUS_STEPS.indexOf(c.status));
           const rState = ratingTarget[c.id] || { stars: c.parent_rating || 5, text: c.parent_feedback || '' };
           const isPriorityRentan = Boolean(c.needs_priority_assistance) || (c.vulnerable_group && c.vulnerable_group !== 'Umum (Bukan Kelompok Rentan)');
           const sla = computeComplaintSla(c, slaHours, nowTick);
@@ -821,15 +1081,32 @@ export default function ComplaintTrackTab({
                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                     : 'bg-cyan-50 text-cyan-900 border-cyan-200';
 
+          const statusTransition = transitionsByKey[String(c.id)] || null;
+          const cardBorderClass = statusTransition
+            ? statusTransition.isCompletion
+              ? 'border-emerald-400 bg-emerald-50/35 ring-1 ring-emerald-200 monsa-card-transition-completed'
+              : 'border-cyan-400 bg-cyan-50/35 ring-1 ring-cyan-200 monsa-card-transition-progress'
+            : sla.sla_state === 'terlambat'
+              ? 'border-rose-400 bg-white ring-1 ring-rose-100'
+              : isPriorityRentan
+                ? 'border-cyan-400 bg-white ring-1 ring-cyan-100'
+                : 'border-slate-200 bg-white';
+
           return (
-            <div key={c.id} className={`bg-white rounded-3xl p-4 border shadow-xs space-y-3 ${sla.sla_state === 'terlambat' ? 'border-rose-400 ring-1 ring-rose-100' : isPriorityRentan ? 'border-cyan-400 ring-1 ring-cyan-100' : 'border-slate-200'}`}>
+            <div
+              key={c.id}
+              data-status-transitioning={statusTransition ? 'true' : 'false'}
+              className={`rounded-3xl p-4 border shadow-xs space-y-3 transition-all duration-300 ${cardBorderClass}`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-xs font-extrabold text-[#0B2D52]">{c.ticket_code}</span>
-                    <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${STATUS_STYLE[c.status] || 'bg-slate-100'}`}>
-                      {c.status}
-                    </span>
+                    <AnimatedStatusBadge
+                      status={c.status}
+                      transition={statusTransition}
+                      useDetailedLabel
+                    />
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                       {c.urgency}
                     </span>
@@ -847,6 +1124,21 @@ export default function ComplaintTrackTab({
                       {sla.sla_state === 'terlambat' ? <AlertTriangle className="w-3 h-3" /> : <Timer className="w-3 h-3" />}
                       {sla.badge_text}
                     </span>
+                    {c.has_pending_writes ? (
+                      <span
+                        data-testid="complaint-firestore-pending-badge"
+                        className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                      >
+                        <WifiOff className="w-3 h-3" /> Antrean Offline Firestore · Menunggu Sinyal
+                      </span>
+                    ) : c.source === 'firestore' ? (
+                      <span
+                        data-testid="complaint-firestore-synced-badge"
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Tersinkron Cloud
+                      </span>
+                    ) : null}
                   </div>
                   <p className="text-xs font-bold text-slate-900 mt-1.5">{c.category}</p>
                   {c.vulnerable_group && (
@@ -865,6 +1157,8 @@ export default function ComplaintTrackTab({
                 </div>
                 <span className="text-[10px] text-slate-400 shrink-0">{(c.created_at || '').slice(0, 10)}</span>
               </div>
+
+              <StatusTransitionNotice transition={statusTransition} />
 
               <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 rounded-2xl p-3 border border-slate-100">
                 {c.description}
@@ -912,21 +1206,24 @@ export default function ComplaintTrackTab({
                 </div>
               )}
 
-              <div className="grid grid-cols-4 gap-1 pt-1">
-                {STATUS_STEPS.map((step, i) => (
-                  <div key={step} className="text-center">
-                    <div className={`h-1.5 rounded-full ${i <= stepIndex ? 'bg-emerald-600' : 'bg-slate-200'}`} />
-                    <p className={`text-[9px] mt-1 font-medium leading-tight ${i <= stepIndex ? 'text-emerald-700' : 'text-slate-400'}`}>
-                      {step}
-                    </p>
-                  </div>
-                ))}
-              </div>
+              <AnimatedStatusStepper
+                status={c.status}
+                transition={statusTransition}
+                steps={STATUS_STEPS}
+              />
 
-              <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
+              <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span>Pelapor: <strong className="text-slate-700">{c.reporter_display_name}</strong></span>
                 <span>Unit: <strong className="text-slate-700">{c.routed_to}</strong></span>
                 {c.location_detail && <span>Lokasi: <strong className="text-slate-700">{c.location_detail}</strong></span>}
+                {c.facility_code && (
+                  <span
+                    data-testid="track-card-facility-qr-badge"
+                    className="inline-flex items-center gap-1 font-mono text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200"
+                  >
+                    QR: {c.facility_code}
+                  </span>
+                )}
               </div>
 
               {c.staff_note && (
@@ -1103,6 +1400,22 @@ export default function ComplaintTrackTab({
       <MonevReportModal open={monevOpen} onClose={() => setMonevOpen(false)} school={school} onToast={onToast} />
         </>
       )}
+
+      <AdminExportViewPdfModal
+        open={adminViewPdfOpen}
+        onClose={() => setAdminViewPdfOpen(false)}
+        complaints={filtered}
+        totalComplaintsCount={complaints.length}
+        filters={{
+          statusFilter: filterStatus,
+          searchQuery: query,
+          searchScope: 'all',
+        }}
+        school={school}
+        preparedBy={user?.full_name || 'Admin Sekolah'}
+        preparedRole={user?.role === 'kepala_sekolah' ? 'Kepala Sekolah' : 'Admin / Staf Pengaduan Sekolah'}
+        onToast={onToast}
+      />
 
       <ConfirmModal
         open={Boolean(confirmState)}

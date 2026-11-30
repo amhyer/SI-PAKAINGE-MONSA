@@ -16,14 +16,15 @@ import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.liveGenerationConfig
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import id.makassar.monsalapor.R
 import id.makassar.monsalapor.data.GeminiChatMessage
 import id.makassar.monsalapor.data.MonsaFirestoreRepository
 import id.makassar.monsalapor.data.UiState
+import id.makassar.monsalapor.firebase.MonsaFirestoreProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -114,6 +115,7 @@ class GeminiAssistantViewModel(
     val voiceState: StateFlow<VoiceSessionState> = _voiceState.asStateFlow()
 
     private var activeLiveSession: LiveSession? = null
+    private var voiceConnectJob: Job? = null
 
     fun selectRole(role: ChatbotRole) {
         if (!_isStreaming.value) {
@@ -256,12 +258,15 @@ class GeminiAssistantViewModel(
         ) {
             return
         }
-        viewModelScope.launch {
+        voiceConnectJob?.cancel()
+        voiceConnectJob = viewModelScope.launch {
             _voiceState.value = VoiceSessionState.Connecting
+            var connectedSession: LiveSession? = null
             try {
                 val session = withContext(Dispatchers.IO) {
                     withTimeout(LIVE_CONNECT_TIMEOUT_MS) {
                         val connected = liveModel.connect()
+                        connectedSession = connected
                         connected.startAudioConversation()
                         connected
                     }
@@ -269,22 +274,47 @@ class GeminiAssistantViewModel(
                 activeLiveSession = session
                 _voiceState.value = VoiceSessionState.Active
             } catch (e: TimeoutCancellationException) {
+                connectedSession?.let { orphan ->
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { orphan.stopAudioConversation() }
+                        runCatching { orphan.close() }
+                    }
+                }
                 Log.e(TAG, "Gemini Live connection timed out", e)
                 _voiceState.value = VoiceSessionState.Error(
                     "Koneksi suara real-time habis waktu. Periksa jaringan dan coba lagi.",
                 )
             } catch (e: CancellationException) {
+                connectedSession?.let { orphan ->
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { orphan.stopAudioConversation() }
+                        runCatching { orphan.close() }
+                    }
+                }
+                if (_voiceState.value is VoiceSessionState.Connecting) {
+                    _voiceState.value = VoiceSessionState.Idle
+                }
                 throw e
             } catch (e: Exception) {
+                connectedSession?.let { orphan ->
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { orphan.stopAudioConversation() }
+                        runCatching { orphan.close() }
+                    }
+                }
                 Log.e(TAG, "Gemini Live session failed", e)
                 _voiceState.value = VoiceSessionState.Error(
                     e.localizedMessage ?: "Gagal memulai percakapan suara Gemini Live.",
                 )
+            } finally {
+                voiceConnectJob = null
             }
         }
     }
 
     fun stopVoiceConversation() {
+        voiceConnectJob?.cancel()
+        voiceConnectJob = null
         val session = activeLiveSession
         activeLiveSession = null
         _voiceState.value = VoiceSessionState.Idle
@@ -298,6 +328,8 @@ class GeminiAssistantViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        voiceConnectJob?.cancel()
+        voiceConnectJob = null
         val session = activeLiveSession
         activeLiveSession = null
         if (session != null) {
@@ -322,9 +354,7 @@ class GeminiAssistantViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val appContext = context.applicationContext
-                    val db = FirebaseFirestore.getInstance(
-                        appContext.getString(R.string.firestore_database_id),
-                    )
+                    val db = MonsaFirestoreProvider.getDatabase(appContext)
                     return GeminiAssistantViewModel(
                         repository = MonsaFirestoreRepository(db),
                         currentUserId = currentUserId,

@@ -61,8 +61,10 @@ import androidx.compose.ui.unit.dp
 import id.makassar.monsalapor.R
 import id.makassar.monsalapor.config.MonsaEnvironment
 import id.makassar.monsalapor.data.LiveStatusBanner
+import id.makassar.monsalapor.data.SchoolRole
 import id.makassar.monsalapor.data.StatusNotification
 import id.makassar.monsalapor.data.UiState
+import id.makassar.monsalapor.firebase.FcmRegistrationState
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -255,6 +257,10 @@ fun NotificationCenterSheet(
     onClearAll: () -> Unit,
     onOpenHistory: () -> Unit,
     onDismiss: () -> Unit,
+    userRole: SchoolRole = SchoolRole.PELAPOR,
+    hasNotificationPermission: Boolean = true,
+    fcmState: FcmRegistrationState = FcmRegistrationState(),
+    onRequestNotificationPermission: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -299,6 +305,81 @@ fun NotificationCenterSheet(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.a11y_close),
                     )
+                }
+            }
+
+            if (userRole.isStaff) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (hasNotificationPermission && fcmState.isRegistered) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasNotificationPermission && fcmState.isRegistered) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                        },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_fcm_status_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = if (hasNotificationPermission && fcmState.isRegistered) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = when {
+                                    !hasNotificationPermission ->
+                                        stringResource(R.string.fcm_status_permission_title)
+                                    fcmState.isSyncing ->
+                                        stringResource(R.string.fcm_status_syncing_title)
+                                    else ->
+                                        stringResource(R.string.fcm_status_active_title)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = if (!hasNotificationPermission) {
+                                stringResource(R.string.fcm_status_permission_desc)
+                            } else {
+                                stringResource(R.string.fcm_status_active_desc, userRole.displayLabel)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!hasNotificationPermission && onRequestNotificationPermission != null) {
+                            Button(
+                                onClick = onRequestNotificationPermission,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("fcm_enable_permission_btn"),
+                            ) {
+                                Text(stringResource(R.string.fcm_enable_permission_btn))
+                            }
+                        }
+                    }
                 }
             }
 

@@ -46,7 +46,9 @@ const state = {
       id: 1,
       tenant_id: 1,
       full_name: 'Ibu Kartini (Orang Tua Kelas IV)',
-      phone_or_email: '081241001101',
+      phone_or_email: 'orangtua@monsa.sch.id',
+      email: 'orangtua@monsa.sch.id',
+      legacy_phone: '081241001101',
       _password: 'demo123',
       role: 'orang_tua',
       student_name: 'Andi Rafif',
@@ -58,7 +60,9 @@ const state = {
       id: 2,
       tenant_id: 1,
       full_name: 'Andi Rafif (Siswa Kelas IV)',
-      phone_or_email: '081344002202',
+      phone_or_email: 'siswa@monsa.sch.id',
+      email: 'siswa@monsa.sch.id',
+      legacy_phone: '081344002202',
       _password: 'demo123',
       role: 'siswa',
       student_name: 'Andi Rafif',
@@ -70,7 +74,9 @@ const state = {
       id: 3,
       tenant_id: 1,
       full_name: 'Tim TPPK & Piket Sekolah',
-      phone_or_email: '081144003303',
+      phone_or_email: 'guru@monsa.sch.id',
+      email: 'guru@monsa.sch.id',
+      legacy_phone: '081144003303',
       _password: 'demo123',
       role: 'tppk_piket',
       student_name: '',
@@ -81,20 +87,36 @@ const state = {
     {
       id: 4,
       tenant_id: 1,
-      full_name: 'Andi Windayani, S.Pd., M.Pd. (Kepsek/Admin)',
-      phone_or_email: 'admin@monsa.sch.id',
+      full_name: 'Admin Sekolah SI-PAKAINGE MONSA',
+      phone_or_email: 'admin',
+      email: '',
       _password: 'demo123',
       role: 'admin_sekolah',
       student_name: '',
-      student_class: 'Kepala Sekolah & Admin Zona Integritas',
-      bio_note: 'Penanggung Jawab Utama PEKPPP & Aplikasi SI-PAKAINGE MONSA',
+      student_class: 'Admin Sekolah & Zona Integritas',
+      bio_note: 'Pengelola Utama Akun, PEKPPP & Aplikasi SI-PAKAINGE MONSA',
+      verification_status: 'verified',
+    },
+    {
+      id: 6,
+      tenant_id: 1,
+      full_name: 'Andi Windayani, S.Pd., M.Pd. (Kepala Sekolah)',
+      phone_or_email: 'kepsek@monsa.sch.id',
+      email: 'kepsek@monsa.sch.id',
+      _password: 'demo123',
+      role: 'kepala_sekolah',
+      student_name: '',
+      student_class: 'Kepala Sekolah',
+      bio_note: 'Penanggung Jawab Utama UPTD SPF SD Negeri Unggulan Mongisidi 1 Makassar',
       verification_status: 'verified',
     },
     {
       id: 5,
       tenant_id: 1,
       full_name: 'Pak Baso (Calon Staf TU)',
-      phone_or_email: '085299007707',
+      phone_or_email: 'staf.tu@monsa.sch.id',
+      email: 'staf.tu@monsa.sch.id',
+      legacy_phone: '085299007707',
       _password: 'demo123',
       role: 'tppk_piket',
       student_name: '',
@@ -460,6 +482,22 @@ function buildMonevMarkdown(school, recap, list) {
   return lines.join('\n');
 }
 
+const VERIFIED_STAFF_ROLES = new Set([
+  'tppk_piket',
+  'guru',
+  'kepala_sekolah',
+  'admin_sekolah',
+  'admin',
+]);
+
+function isLocalStaffUser(u) {
+  return Boolean(
+    u &&
+      VERIFIED_STAFF_ROLES.has(String(u.role || '').trim().toLowerCase()) &&
+      u.verification_status === 'verified'
+  );
+}
+
 export function syncLocalUser(user) {
   state.currentUser = user ? { ...user } : null;
 }
@@ -544,7 +582,7 @@ export async function handleLocalApi(path, options = {}) {
 
   if (cleanPath === '/api/notifications' && method === 'GET') {
     if (!state.currentUser) throw new Error('Silakan masuk');
-    const isStaff = ['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) && state.currentUser.verification_status === 'verified';
+    const isStaff = isLocalStaffUser(state.currentUser);
     if (isStaff) {
       const items = state.notifications.filter((n) => n.tenant_id === tenant.id && (n.direction || 'to_school') === 'to_school');
       return { items, unread_count: items.filter((n) => !n.is_read).length, scope: 'staff' };
@@ -557,7 +595,7 @@ export async function handleLocalApi(path, options = {}) {
 
   if (cleanPath === '/api/notifications/read' && method === 'POST') {
     if (!state.currentUser) throw new Error('Silakan masuk');
-    const isStaff = ['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) && state.currentUser.verification_status === 'verified';
+    const isStaff = isLocalStaffUser(state.currentUser);
     for (const n of state.notifications) {
       if (n.tenant_id !== tenant.id) continue;
       const matchTarget = isStaff
@@ -571,7 +609,7 @@ export async function handleLocalApi(path, options = {}) {
   }
 
   if (cleanPath === '/api/reports/monev' && method === 'GET') {
-    if (!state.currentUser || !['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) || state.currentUser.verification_status !== 'verified') {
+    if (!isLocalStaffUser(state.currentUser)) {
       throw new Error('Khusus Tim Pengelola / Kepala Sekolah terverifikasi untuk mengekspor Laporan Monev & FKP.');
     }
     const recap = computeRecap(tenant.id);
@@ -729,10 +767,49 @@ export async function handleLocalApi(path, options = {}) {
   }
 
   if (cleanPath === '/api/auth/login' && method === 'POST') {
-    const found = state.users.find((u) => u.tenant_id === tenant.id && u.phone_or_email === body.phone_or_email && u.role !== 'guest_reporter');
-    if (!found) throw new Error('No. HP/Email tidak ditemukan. Silakan daftar terlebih dahulu.');
+    const cleanIdent = String(body.phone_or_email || '').trim().toLowerCase();
+    const authMode = String(body.auth_mode || '').trim().toLowerCase();
+    const isAdminLoginAttempt = authMode === 'admin_username' || cleanIdent === 'admin';
+
+    let found;
+    if (isAdminLoginAttempt) {
+      found = state.users.find(
+        (u) =>
+          u.tenant_id === tenant.id &&
+          u.role === 'admin_sekolah' &&
+          String(u.phone_or_email || '').trim().toLowerCase() === 'admin'
+      );
+    } else {
+      found = state.users.find(
+        (u) =>
+          u.tenant_id === tenant.id &&
+          u.role !== 'guest_reporter' &&
+          (String(u.phone_or_email || '').trim().toLowerCase() === cleanIdent ||
+            String(u.email || '').trim().toLowerCase() === cleanIdent ||
+            String(u.legacy_phone || '').trim().toLowerCase() === cleanIdent)
+      );
+      if (!found && cleanIdent === 'admin@monsa.sch.id') {
+        found = state.users.find(
+          (u) =>
+            u.tenant_id === tenant.id &&
+            String(u.phone_or_email || '').trim().toLowerCase() === 'admin' &&
+            u.role === 'admin_sekolah'
+        );
+      }
+    }
+    if (!found) {
+      throw new Error(
+        isAdminLoginAttempt
+          ? 'Akun Admin bawaan tidak ditemukan.'
+          : 'Email terdaftar tidak ditemukan. Khusus Admin gunakan username "admin", untuk peran lain gunakan email terdaftar.'
+      );
+    }
     if (found._password && found._password !== (body.password || '')) {
-      throw new Error('No. HP/Email atau kata sandi salah.');
+      throw new Error(
+        isAdminLoginAttempt
+          ? 'Kata sandi akun Admin salah.'
+          : 'Email terdaftar atau kata sandi salah.'
+      );
     }
     if (found.verification_status === 'rejected') {
       throw new Error('Akun ini dinonaktifkan oleh Kepala Sekolah / Admin.');
@@ -740,32 +817,46 @@ export async function handleLocalApi(path, options = {}) {
     const safeFound = { ...found };
     delete safeFound._password;
     state.currentUser = safeFound;
-    return { token: `local-${found.id}-v${found.token_version || 1}`, user: state.currentUser };
+    return {
+      token: `local-${found.id}-v${found.token_version || 1}`,
+      user: state.currentUser,
+      auth_mode: isAdminLoginAttempt ? 'admin_username' : 'email',
+    };
   }
 
   if (cleanPath === '/api/auth/register' && method === 'POST') {
     const pw = (body.password || '').trim();
+    const requestedRole = (body.role || 'masyarakat_umum').trim();
+    if (requestedRole !== 'masyarakat_umum') {
+      throw new Error(
+        'Pendaftaran mandiri hanya berlaku bagi Masyarakat Umum yang tidak memiliki anak bersekolah di sekolah ini. Akun & kata sandi Orang Tua/Wali, Siswa, Guru/TPPK, dan Kepala Sekolah dibuat langsung oleh Admin Sekolah.'
+      );
+    }
+    if (!body.no_enrolled_child_confirmed) {
+      throw new Error(
+        'Wajib menyetujui pernyataan bahwa Anda tidak memiliki anak yang bersekolah di sekolah ini untuk mendaftar sebagai pengguna baru.'
+      );
+    }
     if (!body.full_name || !body.phone_or_email) {
       throw new Error('Nama lengkap dan No. HP/Email wajib diisi.');
     }
-    if (pw.length < 6) {
-      throw new Error('Kata sandi wajib diisi minimal 6 karakter.');
+    if (pw.length < 8 || !/\d/.test(pw) || !/[^A-Za-z0-9\s]/.test(pw)) {
+      throw new Error('Kata sandi wajib minimal 8 karakter, mengandung angka (0-9), dan karakter khusus (!@#$%^&*).');
     }
     if (state.users.some((u) => u.tenant_id === tenant.id && u.phone_or_email === body.phone_or_email)) {
       throw new Error('No. HP atau Email sudah terdaftar.');
     }
-    const role = body.role || 'orang_tua';
     const user = {
       id: state.nextUserId++,
       tenant_id: tenant.id,
       full_name: body.full_name,
       phone_or_email: body.phone_or_email,
       _password: pw,
-      role,
-      student_name: body.student_name || '',
-      student_class: body.student_class || '',
-      bio_note: body.bio_note || '',
-      verification_status: role === 'orang_tua' || role === 'siswa' ? 'verified' : 'pending',
+      role: 'masyarakat_umum',
+      student_name: '',
+      student_class: '',
+      bio_note: body.bio_note || 'Pendaftar Masyarakat Umum (tidak memiliki anak bersekolah)',
+      verification_status: 'verified',
       token_version: 1,
     };
     state.users.unshift(user);
@@ -777,7 +868,7 @@ export async function handleLocalApi(path, options = {}) {
 
   if (cleanPath === '/api/complaints' && method === 'GET') {
     if (!state.currentUser) throw new Error('Silakan masuk');
-    const isStaff = ['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) && state.currentUser.verification_status === 'verified';
+    const isStaff = isLocalStaffUser(state.currentUser);
     const tList = state.complaints.filter((c) => c.tenant_id === tenant.id);
     const list = isStaff ? tList : tList.filter((c) => c.user_id === state.currentUser.id);
     return {
@@ -823,6 +914,10 @@ export async function handleLocalApi(path, options = {}) {
       category: body.category,
       urgency: body.urgency || 'Penting',
       location_detail: body.location_detail || '',
+      facility_code: (body.facility_code || '').trim(),
+      facility_name: (body.facility_name || '').trim(),
+      facility_building: (body.facility_building || '').trim(),
+      equipment_tag: (body.equipment_tag || '').trim(),
       description: body.description || (body.audio_evidence ? '[Lampiran Pesan Suara Pelapor]' : ''),
       photo_data: body.photo_data || '',
       audio_evidence: body.audio_evidence || '',
@@ -901,6 +996,10 @@ export async function handleLocalApi(path, options = {}) {
       category: body.category,
       urgency: body.urgency || 'Penting',
       location_detail: body.location_detail || '',
+      facility_code: (body.facility_code || '').trim(),
+      facility_name: (body.facility_name || '').trim(),
+      facility_building: (body.facility_building || '').trim(),
+      equipment_tag: (body.equipment_tag || '').trim(),
       description: body.description || (body.audio_evidence ? '[Lampiran Pesan Suara Pelapor]' : ''),
       photo_data: photo,
       audio_evidence: body.audio_evidence || '',
@@ -973,7 +1072,7 @@ export async function handleLocalApi(path, options = {}) {
       c.updated_at = nowIso();
       return { item: { ...c } };
     }
-    if (!['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) || state.currentUser.verification_status !== 'verified') {
+    if (!isLocalStaffUser(state.currentUser)) {
       throw new Error('Hanya Tim TPPK/Piket atau Kepala Sekolah terverifikasi yang dapat memproses aduan.');
     }
     const validStatuses = ['Diterima', 'Diverifikasi Piket/TPPK', 'Ditangani TPPK/Kepsek', 'Selesai'];
@@ -1063,7 +1162,7 @@ export async function handleLocalApi(path, options = {}) {
     const summary = computeEvalSummary(tenant.id);
     let items = [];
     if (state.currentUser && state.currentUser.tenant_id === tenant.id) {
-      const isStaff = ['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) && state.currentUser.verification_status === 'verified';
+      const isStaff = isLocalStaffUser(state.currentUser);
       const base = isStaff
         ? state.evaluations.filter((e) => e.tenant_id === tenant.id)
         : state.evaluations.filter((e) => e.tenant_id === tenant.id && e.user_id === state.currentUser.id);
@@ -1111,7 +1210,7 @@ export async function handleLocalApi(path, options = {}) {
     const summary = computeIkmSummaryLocal(tSurveys);
     let items = [];
     if (state.currentUser && state.currentUser.tenant_id === tenant.id) {
-      const isStaff = ['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) && state.currentUser.verification_status === 'verified';
+      const isStaff = isLocalStaffUser(state.currentUser);
       const base = isStaff ? tSurveys : tSurveys.filter((x) => x.user_id === state.currentUser.id);
       items = base.map((x) =>
         x.is_anonymous && x.user_id !== state.currentUser.id
@@ -1164,7 +1263,7 @@ export async function handleLocalApi(path, options = {}) {
   }
 
   if (cleanPath === '/api/ikm/rtl' && method === 'POST') {
-    if (!state.currentUser || !['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) || state.currentUser.verification_status !== 'verified') {
+    if (!isLocalStaffUser(state.currentUser)) {
       throw new Error('Khusus Guru Piket / Tim TPPK / Kepala Sekolah terverifikasi.');
     }
     const item = {
@@ -1187,7 +1286,7 @@ export async function handleLocalApi(path, options = {}) {
   }
 
   if (cleanPath.startsWith('/api/ikm/rtl/') && method === 'PATCH') {
-    if (!state.currentUser || !['tppk_piket', 'admin_sekolah'].includes(state.currentUser.role) || state.currentUser.verification_status !== 'verified') {
+    if (!isLocalStaffUser(state.currentUser)) {
       throw new Error('Khusus Guru Piket / Tim TPPK / Kepala Sekolah terverifikasi.');
     }
     const rid = Number(cleanPath.split('/').pop());
@@ -1211,6 +1310,49 @@ export async function handleLocalApi(path, options = {}) {
           delete safe._password;
           return safe;
         }),
+    };
+  }
+
+  if (cleanPath === '/api/admin/users' && method === 'POST') {
+    if (!state.currentUser || state.currentUser.role !== 'admin_sekolah' || state.currentUser.verification_status !== 'verified') {
+      throw new Error('Khusus Admin Sekolah / Kepala Sekolah terverifikasi yang dapat membuat akun sekolah.');
+    }
+    const fullName = String(body.full_name || '').trim();
+    const contact = String(body.phone_or_email || '').trim();
+    const pw = String(body.password || '').trim();
+    const role = String(body.role || 'orang_tua').trim();
+    if (!fullName || !contact) {
+      throw new Error('Nama lengkap dan No. HP/Email wajib diisi.');
+    }
+    if (pw.length < 8 || !/\d/.test(pw) || !/[^A-Za-z0-9\s]/.test(pw)) {
+      throw new Error('Kata sandi wajib minimal 8 karakter, mengandung angka (0-9), dan karakter khusus (!@#$%^&*).');
+    }
+    if (!['orang_tua', 'siswa', 'tppk_piket', 'admin_sekolah'].includes(role)) {
+      throw new Error('Peran akun sekolah tidak valid.');
+    }
+    if (state.users.some((u) => u.tenant_id === tenant.id && u.phone_or_email === contact)) {
+      throw new Error('No. HP atau Email sudah terdaftar di sekolah ini.');
+    }
+    const newUser = {
+      id: state.nextUserId++,
+      tenant_id: tenant.id,
+      full_name: fullName,
+      phone_or_email: contact,
+      _password: pw,
+      role,
+      student_name: String(body.student_name || '').trim(),
+      student_class: String(body.student_class || '').trim(),
+      bio_note: String(body.bio_note || 'Akun dibuat oleh Admin Sekolah').trim(),
+      verification_status: 'verified',
+      token_version: 1,
+    };
+    state.users.unshift(newUser);
+    const safe = { ...newUser };
+    delete safe._password;
+    return {
+      ok: true,
+      user: safe,
+      message: `Akun ${safe.full_name} berhasil dibuat oleh Admin Sekolah.`,
     };
   }
 

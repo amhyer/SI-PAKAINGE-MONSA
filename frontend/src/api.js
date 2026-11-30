@@ -1,4 +1,5 @@
 import { handleLocalApi, syncLocalUser } from './localFallback';
+import { requestOfflineBackgroundSync } from './utils/offlineStorage';
 
 const TOKEN_KEY = 'monsa_lapor_token';
 const TENANT_KEY = 'monsa_lapor_tenant';
@@ -35,14 +36,25 @@ function safeDel(key) {
   }
 }
 
+let authTokenMemory = '';
+
+// Purge legacy Bearer tokens previously persisted in localStorage
+try {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem(TOKEN_KEY);
+  }
+} catch {
+  // ignore sandboxed storage errors
+}
+
 export function getToken() {
-  return safeGet(TOKEN_KEY, '');
+  return authTokenMemory;
 }
 
 export function setToken(token) {
-  if (token) safeSet(TOKEN_KEY, token);
-  else {
-    safeDel(TOKEN_KEY);
+  authTokenMemory = token ? String(token) : '';
+  safeDel(TOKEN_KEY);
+  if (!authTokenMemory) {
     syncLocalUser(null);
   }
 }
@@ -106,6 +118,7 @@ export function pushOfflineQueue(item) {
   const q = getOfflineQueue();
   q.push({ ...item, local_id: Date.now() + Math.random(), queued_at: new Date().toISOString() });
   safeSet(OFFLINE_QUEUE_KEY, JSON.stringify(q));
+  requestOfflineBackgroundSync();
   return q;
 }
 
@@ -142,15 +155,27 @@ function isSandboxedViewer() {
   }
 }
 
+let localFallbackRuntimeActive = false;
+
+function isDemoFallbackDisabled() {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.__MONSA_ENV__?.disableDemo);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * True bila SEMUA data hanya diproses di perangkat ini dan tidak pernah
  * sampai ke server sekolah:
- * - viewer ter-sandbox / HTML portabel (file:, about:, origin null), atau
- * - APK native yang belum diatur alamat servernya (VITE_API_BASE_URL kosong).
+ * - viewer ter-sandbox / HTML portabel (file:, about:, origin null),
+ * - APK native yang belum diatur alamat servernya (VITE_API_BASE_URL kosong), atau
+ * - preview web statis tanpa server API Python aktif.
  */
 export function isLocalDataMode() {
   try {
     if (isSandboxedViewer()) return true;
+    if (localFallbackRuntimeActive && !isDemoFallbackDisabled()) return true;
     return isNativeAndroidApp() && !getApiBaseUrl();
   } catch {
     return false;
@@ -172,7 +197,7 @@ export async function apiFetch(path, options = {}) {
   }
 
   const base = getApiBaseUrl();
-  if (isNativeAndroidApp() && !base) {
+  if ((isNativeAndroidApp() && !base) || (localFallbackRuntimeActive && !base && !isDemoFallbackDisabled())) {
     return handleLocalApi(path, { ...options, headers });
   }
 
@@ -181,6 +206,15 @@ export async function apiFetch(path, options = {}) {
       ...options,
       headers,
     });
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    const isJsonResponse = contentType.includes('application/json');
+
+    // Static web/Vite preview without a Python backend often returns HTML (200 SPA fallback or 404/405/502/503)
+    if (!isJsonResponse && !isDemoFallbackDisabled() && !base) {
+      localFallbackRuntimeActive = true;
+      return handleLocalApi(path, { ...options, headers });
+    }
+
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const apiErr = new Error(data.error || `Permintaan gagal (${res.status})`);
@@ -193,6 +227,10 @@ export async function apiFetch(path, options = {}) {
     return data;
   } catch (err) {
     if (err instanceof TypeError) {
+      if (!isDemoFallbackDisabled() && !base) {
+        localFallbackRuntimeActive = true;
+        return handleLocalApi(path, { ...options, headers });
+      }
       const method = (options.method || 'GET').toUpperCase();
       const cleanPath = path.split('?')[0];
       const readOnlyOfflinePaths = ['/api/bootstrap', '/api/public-recap', '/api/public/fkp', '/api/app-info'];

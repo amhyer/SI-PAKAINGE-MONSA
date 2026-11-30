@@ -125,6 +125,7 @@ private val SCHOOL_POIS = listOf(
 @Composable
 fun SchoolInteractiveMapCard(
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val useNativeSdk = remember { MonsaEnvironment.hasConfiguredMapsApiKey }
     var selectedLayer by rememberSaveable { mutableStateOf(SchoolMapLayer.NORMAL) }
@@ -134,7 +135,12 @@ fun SchoolInteractiveMapCard(
     var recenterTrigger by remember { mutableIntStateOf(0) }
 
     val activePoi = SCHOOL_POIS[selectedPoiIndex.coerceIn(SCHOOL_POIS.indices)]
-    val mapHeight = if (isExpanded) 430.dp else 290.dp
+    val mapHeight = when {
+        compact && isExpanded -> 330.dp
+        compact -> 196.dp
+        isExpanded -> 430.dp
+        else -> 290.dp
+    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),

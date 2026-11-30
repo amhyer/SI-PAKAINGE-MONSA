@@ -15,17 +15,50 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() >= 5 &&
+             request.auth.token.email_verified == true;
+    }
+
+    function verifiedEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function staffRoleDocPath(emailKey) {
+      return /databases/$(database)/documents/schoolStaffRoles/$(emailKey);
+    }
+
+    function hasStaffDocRole(allowedRoles) {
+      return hasVerifiedEmail() &&
+             exists(staffRoleDocPath(verifiedEmailLower())) &&
+             get(staffRoleDocPath(verifiedEmailLower())).data.role in allowedRoles;
+    }
+
     function isAdmin() {
       return isSignedIn() && (
+        (hasVerifiedEmail() && verifiedEmailLower() == 'amhyer21091993@gmail.com') ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
-        (request.auth.token.email == 'amhyer21091993@gmail.com' &&
-         request.auth.token.email_verified == true)
+        hasStaffDocRole(['admin'])
       );
+    }
+
+    function isSchoolStaff() {
+      return isAdmin() || hasStaffDocRole(['admin', 'kepala_sekolah', 'guru']);
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string &&
+             emailKey.size() >= 5 &&
+             emailKey.size() <= 150 &&
+             emailKey == emailKey.lower() &&
+             emailKey.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
 
     function incoming() {
@@ -50,6 +83,16 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidStaffRoleAssignment(data, emailKey) {
+      return data.email is string && data.email == emailKey &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.role is string && data.role in ['admin', 'kepala_sekolah', 'guru'] &&
+             (!('unitLabel' in data) || data.unitLabel == null || (data.unitLabel is string && data.unitLabel.size() <= 80)) &&
+             (!('assignedByEmail' in data) || data.assignedByEmail == null || (data.assignedByEmail is string && data.assignedByEmail.size() <= 150)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidCloudComplaint(data, ownerId) {
       return data.userId is string && data.userId == ownerId &&
              data.ticketCode is string && data.ticketCode.size() >= 3 && data.ticketCode.size() <= 40 &&
@@ -66,6 +109,10 @@ service cloud.firestore {
              (!('disabilityType' in data) || data.disabilityType == null || (data.disabilityType is string && data.disabilityType.size() <= 80)) &&
              (!('specialNeedNote' in data) || data.specialNeedNote == null || (data.specialNeedNote is string && data.specialNeedNote.size() <= 300)) &&
              (!('routedTo' in data) || data.routedTo == null || (data.routedTo is string && data.routedTo.size() <= 100)) &&
+             (!('staffResponse' in data) || data.staffResponse == null || (data.staffResponse is string && data.staffResponse.size() <= 2000)) &&
+             (!('respondedByName' in data) || data.respondedByName == null || (data.respondedByName is string && data.respondedByName.size() <= 100)) &&
+             (!('respondedByRole' in data) || data.respondedByRole == null || (data.respondedByRole is string && data.respondedByRole.size() <= 60)) &&
+             (!('respondedAt' in data) || data.respondedAt == null || isValidTimestamp(data.respondedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -79,8 +126,8 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
-    function isValidStatusNotification(data) {
-      return data.userId is string && data.userId == request.auth.uid &&
+    function isValidStatusNotification(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
              data.complaintId is string && isValidId(data.complaintId) &&
              data.ticketCode is string && data.ticketCode.size() >= 3 && data.ticketCode.size() <= 40 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 100 &&
@@ -93,9 +140,77 @@ service cloud.firestore {
              (!('readAt' in data) || data.readAt == null || isValidTimestamp(data.readAt));
     }
 
-    // Collection-group read access strictly for verified school administrators (Dashboard monitoring)
+    function isValidStaffFcmToken(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 150 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.role is string && data.role in ['admin', 'kepala_sekolah', 'guru'] &&
+             data.fcmToken is string && data.fcmToken.size() >= 20 && data.fcmToken.size() <= 512 &&
+             data.platform is string && data.platform in ['android', 'web'] &&
+             (!('topics' in data) || data.topics == null || (data.topics is list && data.topics.size() <= 10)) &&
+             data.notificationsEnabled is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserFcmToken(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.fcmToken is string && data.fcmToken.size() >= 20 && data.fcmToken.size() <= 512 &&
+             data.platform is string && data.platform in ['web', 'android'] &&
+             (!('deviceLabel' in data) || data.deviceLabel == null || (data.deviceLabel is string && data.deviceLabel.size() <= 120)) &&
+             data.notificationsEnabled is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Collection-group read access for verified School Staff (Admin Sekolah, Kepala Sekolah, Guru/TPPK)
     match /{path=**}/complaints/{complaintId} {
-      allow read: if isAdmin();
+      allow read: if isSchoolStaff();
+    }
+
+    // Email-keyed School Staff Roles registry (managed strictly by School Admins)
+    match /schoolStaffRoles/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && (
+        isAdmin() || (hasVerifiedEmail() && verifiedEmailLower() == emailKey)
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidEmailKey(emailKey) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'unitLabel', 'assignedByEmail', 'createdAt', 'updatedAt']) &&
+                       isValidStaffRoleAssignment(incoming(), emailKey);
+
+      allow update: if isAdmin() &&
+                       isValidEmailKey(emailKey) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'unitLabel', 'assignedByEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidStaffRoleAssignment(incoming(), emailKey);
+
+      allow delete: if isAdmin() &&
+                       isValidEmailKey(emailKey) &&
+                       emailKey != 'amhyer21091993@gmail.com';
+    }
+
+    // Verified School Staff FCM push notification device tokens
+    match /staffFcmTokens/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+
+      allow create, update: if isOwner(userId) &&
+                               isSchoolStaff() &&
+                               isValidId(userId) &&
+                               incoming().keys().hasAll([
+                                 'userId', 'email', 'displayName', 'role',
+                                 'fcmToken', 'platform', 'notificationsEnabled', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'userId', 'email', 'displayName', 'role',
+                                 'fcmToken', 'platform', 'topics', 'notificationsEnabled', 'updatedAt'
+                               ]) &&
+                               isValidStaffFcmToken(incoming(), userId);
+
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
     }
 
     match /users/{userId} {
@@ -119,8 +234,8 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(userId);
 
       match /complaints/{complaintId} {
-        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(complaintId);
-        allow list: if isOwner(userId) || isAdmin();
+        allow get: if (isOwner(userId) || isSchoolStaff()) && isValidId(userId) && isValidId(complaintId);
+        allow list: if isOwner(userId) || isSchoolStaff();
 
         allow create: if isOwner(userId) &&
                          isValidId(userId) &&
@@ -140,7 +255,7 @@ service cloud.firestore {
                          incoming().status == 'Diterima' &&
                          isValidCloudComplaint(incoming(), userId);
 
-        allow update: if (isOwner(userId) || isAdmin()) &&
+        allow update: if (isOwner(userId) || isSchoolStaff()) &&
                          isValidId(userId) &&
                          isValidId(complaintId) &&
                          isValidCloudComplaint(incoming(), userId) &&
@@ -149,8 +264,13 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          existing().status != 'Selesai' &&
                          (
-                           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'locationDetail', 'urgency', 'updatedAt'])) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           (isOwner(userId) && (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['description', 'locationDetail', 'urgency', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           )) ||
+                           (isSchoolStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'staffResponse', 'respondedByName', 'respondedByRole', 'respondedAt', 'updatedAt'
+                           ]))
                          );
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(complaintId);
@@ -176,7 +296,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(notificationId);
         allow list: if isOwner(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if (isOwner(userId) || isSchoolStaff()) &&
                          isValidId(userId) &&
                          isValidId(notificationId) &&
                          incoming().keys().hasAll([
@@ -190,12 +310,12 @@ service cloud.firestore {
                            'read', 'createdAt', 'readAt'
                          ]) &&
                          incoming().read == false &&
-                         isValidStatusNotification(incoming());
+                         isValidStatusNotification(incoming(), userId);
 
         allow update: if isOwner(userId) &&
                          isValidId(userId) &&
                          isValidId(notificationId) &&
-                         isValidStatusNotification(incoming()) &&
+                         isValidStatusNotification(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          incoming().complaintId == existing().complaintId &&
                          incoming().ticketCode == existing().ticketCode &&
@@ -204,6 +324,24 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(notificationId);
+      }
+
+      match /fcmTokens/{tokenId} {
+        allow get: if (isOwner(userId) || isSchoolStaff()) && isValidId(userId) && isValidId(tokenId);
+        allow list: if isOwner(userId) || isSchoolStaff();
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(tokenId) &&
+                                 incoming().keys().hasAll([
+                                   'userId', 'fcmToken', 'platform', 'notificationsEnabled', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'userId', 'fcmToken', 'platform', 'deviceLabel', 'notificationsEnabled', 'updatedAt'
+                                 ]) &&
+                                 isValidUserFcmToken(incoming(), userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tokenId);
       }
     }
   }

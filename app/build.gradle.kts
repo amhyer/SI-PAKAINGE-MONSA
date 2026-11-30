@@ -40,13 +40,9 @@ android {
         buildConfigField("String", "MONSA_DISABLE_DEMO", "\"${monsaEnvValue("MONSA_DISABLE_DEMO", "0")}\"")
         buildConfigField("String", "MONSA_WEB_URL", "\"${monsaEnvValue("MONSA_WEB_URL", "https://lapor.sdnungmongisidi1.sch.id")}\"")
         buildConfigField("String", "MONSA_APK_URL", "\"${monsaEnvValue("MONSA_APK_URL", "https://lapor.sdnungmongisidi1.sch.id/downloads/si-pakainge-monsa.apk")}\"")
-        buildConfigField("String", "MONSA_WEBHOOK_URL", "\"${monsaEnvValue("MONSA_WEBHOOK_URL", "https://lapor.sdnungmongisidi1.sch.id/webhook/notifikasi")}\"")
         buildConfigField("String", "API_BASE_URL", "\"${monsaEnvValue("VITE_API_BASE_URL", "https://lapor.sdnungmongisidi1.sch.id")}\"")
-        buildConfigField("String", "SMTP_HOST", "\"${monsaEnvValue("SMTP_HOST", "smtp.gmail.com")}\"")
-        buildConfigField("String", "SMTP_PORT", "\"${monsaEnvValue("SMTP_PORT", "587")}\"")
-        buildConfigField("String", "SMTP_TLS", "\"${monsaEnvValue("SMTP_TLS", "1")}\"")
+        // Public school contact email only (server SMTP credentials & internal webhooks never enter the client APK)
         buildConfigField("String", "SMTP_FROM", "\"${monsaEnvValue("SMTP_FROM", "sdnungmongisidi1@gmail.com")}\"")
-        buildConfigField("String", "SMTP_USER", "\"${monsaEnvValue("SMTP_USER", "sdnungmongisidi1@gmail.com")}\"")
     }
 
     signingConfigs {
@@ -63,7 +59,11 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            buildConfigField("String", "MONSA_ENV", "\"production\"")
+            buildConfigField("String", "MONSA_DISABLE_DEMO", "\"1\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -98,11 +98,21 @@ android {
 secrets {
     propertiesFileName = ".env"
     defaultPropertiesFileName = ".env.example"
-    // Public MONSA_*/SMTP_*/VITE_* fields are wired via defaultConfig; server secrets stay excluded from client APK
+    // Exclude server-only config & any sensitive secret patterns from auto-generated client BuildConfig
     ignoreList.add("MONSA_.*")
     ignoreList.add("SMTP_.*")
     ignoreList.add("VITE_.*")
     ignoreList.add("PORT")
+    ignoreList.add("GEMINI_API_KEY")
+    ignoreList.add("FIREBASE_ADMIN_.*")
+    ignoreList.add("DATABASE_.*")
+    ignoreList.add("DB_.*")
+    ignoreList.add("WEBHOOK_.*")
+    ignoreList.add(".*SECRET.*")
+    ignoreList.add(".*PASSWORD.*")
+    ignoreList.add(".*PASS")
+    ignoreList.add(".*PRIVATE.*")
+    ignoreList.add(".*TOKEN.*")
 }
 
 dependencies {
@@ -119,13 +129,14 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.webkit)
 
-    // Firebase BoM + Firestore + Auth + AI Logic + App Check
+    // Firebase BoM + Firestore + Auth + Cloud Messaging (FCM) + AI Logic + App Check
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.messaging)
     implementation(libs.firebase.ai)
     implementation(libs.firebase.appcheck.recaptcha)
-    implementation(libs.firebase.appcheck.debug)
+    debugImplementation(libs.firebase.appcheck.debug)
 
     // Google Sign-In via Jetpack Credential Manager
     implementation(libs.androidx.credentials)

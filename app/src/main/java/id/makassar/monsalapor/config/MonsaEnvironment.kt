@@ -40,28 +40,11 @@ object MonsaEnvironment {
         get() = BuildConfig.MONSA_APK_URL.trim()
             .ifEmpty { "https://lapor.sdnungmongisidi1.sch.id/downloads/si-pakainge-monsa.apk" }
 
-    val webhookUrl: String
-        get() = BuildConfig.MONSA_WEBHOOK_URL.trim()
-
     val apiBaseUrl: String
         get() = BuildConfig.API_BASE_URL.trim().ifEmpty { webUrl }
 
-    val smtpHost: String
-        get() = BuildConfig.SMTP_HOST.trim().ifEmpty { "smtp.gmail.com" }
-
-    val smtpPort: Int
-        get() = BuildConfig.SMTP_PORT.trim().toIntOrNull() ?: 587
-
-    val smtpTlsEnabled: Boolean
-        get() = BuildConfig.SMTP_TLS.trim().let {
-            it == "1" || it.equals("true", ignoreCase = true)
-        }
-
     val schoolEmailFrom: String
         get() = BuildConfig.SMTP_FROM.trim().ifEmpty { "sdnungmongisidi1@gmail.com" }
-
-    val smtpUser: String
-        get() = BuildConfig.SMTP_USER.trim().ifEmpty { schoolEmailFrom }
 
     fun firestoreDatabaseId(context: Context): String {
         return runCatching {

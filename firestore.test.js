@@ -455,4 +455,386 @@ test("School Admin RBAC: verified admin monitors all complaints via collectionGr
   );
 });
 
+test("School Staff Roles RBAC: Admin assigns Kepala Sekolah & Guru; staff monitor & update complaints but cannot manage roles or delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "orangtua@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_001", {
+      email: "amhyer21091993@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const kepsekEmail = "kepsek@sdnungmongisidi1.sch.id";
+  const guruEmail = "guru.tppk@sdnungmongisidi1.sch.id";
+  const kepsekDb = testEnv
+    .authenticatedContext("kepsek_uid_001", {
+      email: kepsekEmail,
+      email_verified: true,
+    })
+    .firestore();
+  const guruDb = testEnv
+    .authenticatedContext("guru_uid_001", {
+      email: guruEmail,
+      email_verified: true,
+    })
+    .firestore();
+  const created = new Date(Date.now() - 10000);
+
+  // Regular parent cannot assign themselves a staff role
+  await assertFails(
+    aliceDb.collection("schoolStaffRoles").doc("orangtua@example.com").set({
+      email: "orangtua@example.com",
+      displayName: "Orang Tua Palsu",
+      role: "guru",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin registers Kepala Sekolah and Guru/TPPK
+  await assertSucceeds(
+    adminDb.collection("schoolStaffRoles").doc(kepsekEmail).set({
+      email: kepsekEmail,
+      displayName: "Andi Windayani, S.Pd., M.Pd.",
+      role: "kepala_sekolah",
+      unitLabel: "Pimpinan Sekolah",
+      assignedByEmail: "amhyer21091993@gmail.com",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("schoolStaffRoles").doc(guruEmail).set({
+      email: guruEmail,
+      displayName: "Budi Santoso, S.Pd.",
+      role: "guru",
+      unitLabel: "Tim TPPK & Wali Kelas IV-A",
+      assignedByEmail: "amhyer21091993@gmail.com",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Staff member can read their own role document, but cannot list all staff roles or read someone else's
+  await assertSucceeds(kepsekDb.collection("schoolStaffRoles").doc(kepsekEmail).get());
+  await assertSucceeds(guruDb.collection("schoolStaffRoles").doc(guruEmail).get());
+  await assertFails(kepsekDb.collection("schoolStaffRoles").get());
+  await assertFails(guruDb.collection("schoolStaffRoles").doc(kepsekEmail).get());
+
+  // Kepala Sekolah & Guru cannot create or modify staff role assignments
+  await assertFails(
+    kepsekDb.collection("schoolStaffRoles").doc("baru@example.com").set({
+      email: "baru@example.com",
+      displayName: "Baru",
+      role: "admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice creates a complaint
+  const cmpRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("complaints")
+    .doc("cmp_staff_01");
+  await assertSucceeds(
+    cmpRef.set({
+      userId: ALICE_UID,
+      ticketCode: "ADU-MONSA-888",
+      category: "Perundungan / Bullying (TPPK)",
+      urgency: "Darurat Anak",
+      locationDetail: "Selasar Kelas V",
+      description: "Mohon pendampingan segera oleh tim TPPK sekolah.",
+      status: "Diterima",
+      anonymousReport: true,
+      priorityRentan: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Both Kepala Sekolah and Guru/TPPK can read all complaints via collectionGroup
+  await assertSucceeds(kepsekDb.collectionGroup("complaints").get());
+  await assertSucceeds(guruDb.collectionGroup("complaints").get());
+
+  // Parent cannot forge a staffResponse on their own complaint
+  await assertFails(
+    cmpRef.update({
+      staffResponse: "Balasan palsu dari pelapor",
+      respondedByName: "Kepsek Palsu",
+      respondedByRole: "Kepala Sekolah",
+      respondedAt: new Date(Date.now() - 5000),
+      updatedAt: new Date(Date.now() - 5000),
+    })
+  );
+
+  // Guru/TPPK can advance status and attach an official follow-up response
+  await assertSucceeds(
+    guruDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("complaints")
+      .doc("cmp_staff_01")
+      .update({
+        status: "Diverifikasi Piket/TPPK",
+        staffResponse: "Laporan diterima Tim TPPK. Wali kelas & konselor segera menemui siswa.",
+        respondedByName: "Budi Santoso, S.Pd.",
+        respondedByRole: "Guru / Tim TPPK",
+        respondedAt: new Date(Date.now() - 4000),
+        updatedAt: new Date(Date.now() - 4000),
+      })
+  );
+
+  // Kepala Sekolah can provide final follow-up reply, mark Selesai, and notify reporter
+  await assertSucceeds(
+    kepsekDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("complaints")
+      .doc("cmp_staff_01")
+      .update({
+        status: "Selesai",
+        staffResponse: "Mediasi selesai dilakukan bersama orang tua & tim TPPK. Terima kasih atas laporannya.",
+        respondedByName: "Andi Windayani, S.Pd., M.Pd.",
+        respondedByRole: "Kepala Sekolah",
+        respondedAt: new Date(Date.now() - 2000),
+        updatedAt: new Date(Date.now() - 2000),
+      })
+  );
+  await assertSucceeds(
+    kepsekDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("notifications")
+      .doc("notif_staff_reply_01")
+      .set({
+        userId: ALICE_UID,
+        complaintId: "cmp_staff_01",
+        ticketCode: "ADU-MONSA-888",
+        category: "Perundungan / Bullying (TPPK)",
+        previousStatus: "Diverifikasi Piket/TPPK",
+        newStatus: "Selesai",
+        title: "Balasan Kepala Sekolah · ADU-MONSA-888",
+        message: "Mediasi selesai dilakukan bersama orang tua & tim TPPK.",
+        read: false,
+        createdAt: new Date(Date.now() - 1500),
+      })
+  );
+
+  // Staff cannot delete parent's complaint (audit trail preserved)
+  await assertFails(
+    kepsekDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("complaints")
+      .doc("cmp_staff_01")
+      .delete()
+  );
+
+  // Admin can remove Guru role, but cannot delete primary admin lock
+  await assertSucceeds(adminDb.collection("schoolStaffRoles").doc(guruEmail).delete());
+  await assertFails(
+    adminDb.collection("schoolStaffRoles").doc("amhyer21091993@gmail.com").delete()
+  );
+});
+
+test("StaffFcmToken: verified Guru & Kepala Sekolah register FCM device tokens; parents & cross-user writes fail", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, {
+      email: "orangtua@example.com",
+      email_verified: true,
+    })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_001", {
+      email: "amhyer21091993@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const guruEmail = "guru.piket@sdnungmongisidi1.sch.id";
+  const kepsekEmail = "kepsek@sdnungmongisidi1.sch.id";
+  const guruDb = testEnv
+    .authenticatedContext("guru_uid_002", {
+      email: guruEmail,
+      email_verified: true,
+    })
+    .firestore();
+  const kepsekDb = testEnv
+    .authenticatedContext("kepsek_uid_002", {
+      email: kepsekEmail,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 2000);
+  const sampleToken = "fcm_android_token_sample_1234567890_abcdef";
+
+  // Seed verified staff roles
+  await assertSucceeds(
+    adminDb.collection("schoolStaffRoles").doc(guruEmail).set({
+      email: guruEmail,
+      displayName: "Siti Rahma, S.Pd.",
+      role: "guru",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("schoolStaffRoles").doc(kepsekEmail).set({
+      email: kepsekEmail,
+      displayName: "Andi Windayani, S.Pd., M.Pd.",
+      role: "kepala_sekolah",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Unauthenticated and regular parents cannot register FCM staff tokens
+  await assertFails(
+    unauthDb.collection("staffFcmTokens").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "orangtua@example.com",
+      displayName: "Anon",
+      role: "guru",
+      fcmToken: sampleToken,
+      platform: "android",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("staffFcmTokens").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "orangtua@example.com",
+      displayName: "Orang Tua",
+      role: "guru",
+      fcmToken: sampleToken,
+      platform: "android",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Verified Guru and Kepala Sekolah can register their own FCM device token
+  await assertSucceeds(
+    guruDb.collection("staffFcmTokens").doc("guru_uid_002").set({
+      userId: "guru_uid_002",
+      email: guruEmail,
+      displayName: "Siti Rahma, S.Pd.",
+      role: "guru",
+      fcmToken: sampleToken,
+      platform: "android",
+      topics: ["monsa_staff_alerts", "monsa_role_guru", "monsa_urgent_tppk"],
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    kepsekDb.collection("staffFcmTokens").doc("kepsek_uid_002").set({
+      userId: "kepsek_uid_002",
+      email: kepsekEmail,
+      displayName: "Andi Windayani, S.Pd., M.Pd.",
+      role: "kepala_sekolah",
+      fcmToken: `${sampleToken}_kepsek`,
+      platform: "android",
+      topics: ["monsa_staff_alerts", "monsa_role_kepsek", "monsa_urgent_tppk"],
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Staff cannot read or overwrite another staff member's FCM token, and cannot list all tokens
+  await assertFails(guruDb.collection("staffFcmTokens").doc("kepsek_uid_002").get());
+  await assertFails(guruDb.collection("staffFcmTokens").get());
+
+  // School Admin can list registered staff tokens
+  await assertSucceeds(adminDb.collection("staffFcmTokens").get());
+
+  // Owner can delete their own token upon sign-out
+  await assertSucceeds(guruDb.collection("staffFcmTokens").doc("guru_uid_002").delete());
+});
+
+test("UserFcmToken: owner registers & deletes web FCM token; school staff can read for dispatch; cross-user & invalid payloads fail", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, {
+      email: "orangtua@example.com",
+      email_verified: true,
+    })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, {
+      email: "bob@example.com",
+      email_verified: true,
+    })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_001", {
+      email: "amhyer21091993@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1500);
+  const sampleWebToken = "fcm_web_token_sample_9876543210_xyzabcdef";
+
+  const tokenRef = (db) =>
+    db.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("web_dev_01");
+
+  // Unauthenticated and cross-user writes fail
+  await assertFails(
+    tokenRef(unauthDb).set({
+      userId: ALICE_UID,
+      fcmToken: sampleWebToken,
+      platform: "web",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    tokenRef(bobDb).set({
+      userId: ALICE_UID,
+      fcmToken: sampleWebToken,
+      platform: "web",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid short token fails
+  await assertFails(
+    tokenRef(aliceDb).set({
+      userId: ALICE_UID,
+      fcmToken: "short_tok",
+      platform: "web",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Owner registers web FCM token cleanly
+  await assertSucceeds(
+    tokenRef(aliceDb).set({
+      userId: ALICE_UID,
+      fcmToken: sampleWebToken,
+      platform: "web",
+      deviceLabel: "Chrome Mobile",
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Owner and School Admin can read; another regular user cannot
+  await assertSucceeds(tokenRef(aliceDb).get());
+  await assertSucceeds(tokenRef(adminDb).get());
+  await assertFails(tokenRef(bobDb).get());
+
+  // Owner can remove token on sign-out
+  await assertSucceeds(tokenRef(aliceDb).delete());
+});
+
+
+
 

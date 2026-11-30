@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import id.makassar.monsalapor.R
 import id.makassar.monsalapor.firebase.findActivity
 import id.makassar.monsalapor.web.MonsaJsBridge
 import id.makassar.monsalapor.web.MonsaWebAssets
+import id.makassar.monsalapor.web.NativeWebUserSession
 import kotlinx.coroutines.delay
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -77,11 +79,20 @@ fun MonsaWebScreen(
     onSyncA11yFromWeb: (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     embeddedInShell: Boolean = false,
+    nativeUserSession: NativeWebUserSession? = null,
+    onRequestNativeSignOut: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val assetLoader = remember(context) { MonsaWebAssets.createAssetLoader(context) }
+    val currentUserSession by rememberUpdatedState(nativeUserSession)
+    val currentSignOutCallback by rememberUpdatedState(onRequestNativeSignOut)
+    val assetLoader = remember(context) {
+        MonsaWebAssets.createAssetLoader(
+            context = context,
+            userSessionProvider = { currentUserSession },
+        )
+    }
     val entryUrl = remember(initialQuery) { MonsaWebAssets.buildEntryUrl(initialQuery) }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -125,6 +136,16 @@ fun MonsaWebScreen(
                     largeText = a11yState.largeTextEnabled,
                     highContrast = a11yState.highContrastEnabled,
                 ),
+                null,
+            )
+        }
+    }
+
+    LaunchedEffect(nativeUserSession, isPageReady, webViewRef) {
+        val view = webViewRef
+        if (view != null && isPageReady) {
+            view.evaluateJavascript(
+                MonsaWebAssets.buildSyncNativeUserJs(nativeUserSession),
                 null,
             )
         }
@@ -208,6 +229,11 @@ fun MonsaWebScreen(
     } else {
         MaterialTheme.colorScheme.primary
     }
+    val shellContentColor = if (a11yState.highContrastEnabled) {
+        MaterialTheme.colorScheme.onBackground
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
 
     val containerModifier = if (embeddedInShell) {
         modifier
@@ -259,6 +285,7 @@ fun MonsaWebScreen(
                                 activity = activity,
                                 webViewProvider = { webViewRef },
                                 onWebAccessibilityChanged = onSyncA11yFromWeb,
+                                onRequestNativeSignOut = { currentSignOutCallback?.invoke() },
                             ),
                             "MonsaAndroid",
                         )
@@ -445,20 +472,20 @@ fun MonsaWebScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = shellContentColor,
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = shellContentColor,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.loading_app),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                        color = shellContentColor.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
                     )
                 }

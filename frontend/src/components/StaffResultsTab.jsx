@@ -25,6 +25,7 @@ import { IKM_ELEMENTS, getIkmGradeInfo, simulateIkmFromNrr } from '../utils/ikm'
 import MonevReportModal from './MonevReportModal';
 import EvaluationPrintModal from './EvaluationPrintModal';
 import IkmPosterModal from './IkmPosterModal';
+import ComplaintStatsCharts from './ComplaintStatsCharts';
 import { downloadEvaluationPdf, downloadIkmPosterPdf, downloadIkmRtlPdf, getQualityPredicate } from '../utils/pdfReport';
 
 export default function StaffResultsTab({
@@ -262,6 +263,19 @@ export default function StaffResultsTab({
             </p>
           </button>
         </div>
+
+        {/* Visualisasi Recharts: Tren Pengaduan Masuk & Proporsi Penyelesaian */}
+        <ComplaintStatsCharts
+          complaints={complaints}
+          stats={stats}
+          publicRecap={publicRecap}
+          compact
+          onSelectStatus={(statusId) => {
+            if (statusId === 'selesai') onGoTrack('Selesai');
+            else if (statusId === 'diproses') onGoTrack('Sedang Diproses');
+            else onGoTrack('Semua');
+          }}
+        />
 
         {publicRecap?.by_category && publicRecap.by_category.length > 0 && (
           <div className="space-y-1.5">

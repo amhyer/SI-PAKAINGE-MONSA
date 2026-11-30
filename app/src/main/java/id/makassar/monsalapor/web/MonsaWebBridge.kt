@@ -13,20 +13,47 @@ import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import id.makassar.monsalapor.R
 import id.makassar.monsalapor.config.MonsaEnvironment
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
+
+data class NativeWebUserSession(
+    val uid: String,
+    val displayName: String,
+    val email: String,
+    val photoUrl: String? = null,
+    val roleCode: String = "user",
+    val roleLabel: String = "Orang Tua / Warga Sekolah",
+    val authProvider: String = "android_google",
+    val apiToken: String = "",
+) {
+    fun toJsonString(): String {
+        return JSONObject().apply {
+            put("uid", uid)
+            put("displayName", displayName)
+            put("email", email)
+            put("photoUrl", photoUrl.orEmpty())
+            put("roleCode", roleCode)
+            put("roleLabel", roleLabel)
+            put("authProvider", authProvider)
+            put("apiToken", apiToken)
+        }.toString()
+    }
+}
 
 object MonsaWebAssets {
     const val APP_HOST = "appassets.androidplatform.net"
     const val APP_BASE_URL = "https://$APP_HOST/index.html"
 
-    private fun buildNativeShimScript(): String {
+    private fun buildNativeShimScript(initialUserSession: NativeWebUserSession? = null): String {
         val envJson = MonsaEnvironment.buildWebEnvBootstrapJson()
+        val nativeUserJson = initialUserSession?.toJsonString() ?: "null"
         return """
         <script>
         (function() {
           window.__MONSA_ENV__ = $envJson;
+          window.__MONSA_NATIVE_USER__ = $nativeUserJson;
           window.Capacitor = {
             isNativePlatform: function() { return true; },
             getPlatform: function() { return 'android'; }
@@ -175,12 +202,15 @@ object MonsaWebAssets {
         "self.addEventListener('install', function(){ self.skipWaiting(); });" +
             "self.addEventListener('activate', function(e){ e.waitUntil(self.registration.unregister()); });"
 
-    private fun buildInjectedIndexResponse(context: Context): WebResourceResponse? {
+    private fun buildInjectedIndexResponse(
+        context: Context,
+        initialUserSession: NativeWebUserSession? = null,
+    ): WebResourceResponse? {
         return runCatching {
             val rawHtml = context.assets.open("index.html")
                 .bufferedReader(StandardCharsets.UTF_8)
                 .use { it.readText() }
-            val shimScript = buildNativeShimScript()
+            val shimScript = buildNativeShimScript(initialUserSession)
             val injected = if (rawHtml.contains("<head>")) {
                 rawHtml.replaceFirst("<head>", "<head>\n$shimScript")
             } else {
@@ -197,13 +227,17 @@ object MonsaWebAssets {
         }.getOrNull()
     }
 
-    fun createAssetLoader(context: Context): WebViewAssetLoader {
+    fun createAssetLoader(
+        context: Context,
+        userSessionProvider: () -> NativeWebUserSession? = { null },
+    ): WebViewAssetLoader {
         val assetsHandler = WebViewAssetLoader.AssetsPathHandler(context)
         val indexHandler = WebViewAssetLoader.PathHandler { path ->
             val normalized = path.trimStart('/').substringBefore('?').substringBefore('#')
             when {
                 normalized.isEmpty() || normalized == "index.html" -> {
-                    buildInjectedIndexResponse(context) ?: assetsHandler.handle("index.html")
+                    buildInjectedIndexResponse(context, userSessionProvider())
+                        ?: assetsHandler.handle("index.html")
                 }
                 normalized == "sw.js" -> {
                     WebResourceResponse(
@@ -221,7 +255,7 @@ object MonsaWebAssets {
                         assetResp
                     } else if (!normalized.substringAfterLast('/').contains('.')) {
                         // SPA route fallback to bundled index.html
-                        buildInjectedIndexResponse(context)
+                        buildInjectedIndexResponse(context, userSessionProvider())
                     } else {
                         null
                     }
@@ -251,13 +285,37 @@ object MonsaWebAssets {
             })();
         """.trimIndent()
     }
+
+    fun buildSyncNativeUserJs(session: NativeWebUserSession?): String {
+        val payload = session?.toJsonString() ?: "null"
+        return """
+            (function() {
+              window.__MONSA_NATIVE_USER__ = $payload;
+              if (typeof window.__monsaSyncNativeUser === 'function') {
+                window.__monsaSyncNativeUser(window.__MONSA_NATIVE_USER__);
+              }
+              try {
+                window.dispatchEvent(new CustomEvent('monsa-native-user-changed', { detail: window.__MONSA_NATIVE_USER__ }));
+              } catch (e) {}
+            })();
+        """.trimIndent()
+    }
 }
 
 class MonsaJsBridge(
     private val activity: Activity,
     private val webViewProvider: () -> WebView?,
     private val onWebAccessibilityChanged: (largeText: Boolean, highContrast: Boolean) -> Unit,
+    private val onRequestNativeSignOut: (() -> Unit)? = null,
 ) {
+    @JavascriptInterface
+    fun requestSignOut() {
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            onRequestNativeSignOut?.invoke()
+        }
+    }
+
     @JavascriptInterface
     fun onAccessibilityStateChanged(largeText: Boolean, highContrast: Boolean) {
         activity.runOnUiThread {
@@ -268,6 +326,7 @@ class MonsaJsBridge(
     @JavascriptInterface
     fun printPage() {
         activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             val webView = webViewProvider() ?: return@runOnUiThread
             val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                 ?: return@runOnUiThread
@@ -279,18 +338,31 @@ class MonsaJsBridge(
 
     @JavascriptInterface
     fun saveBase64File(rawFileName: String, rawMimeType: String, base64Data: String) {
+        if (base64Data.length > MAX_EXPORT_BASE64_CHARS) return
         runCatching {
             val safeName = rawFileName
                 .substringAfterLast('/')
                 .substringAfterLast('\\')
+                .replace("..", "_")
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trimStart('.')
                 .ifBlank { "monsa_dokumen.pdf" }
-            val mimeType = rawMimeType.ifBlank { "application/octet-stream" }
+                .take(120)
+            val normalizedMime = rawMimeType.trim().lowercase().substringBefore(';').trim()
+            val mimeType = if (normalizedMime in ALLOWED_EXPORT_MIME_TYPES) {
+                normalizedMime
+            } else {
+                "application/octet-stream"
+            }
             val cleanBase64 = base64Data.substringAfter("base64,", base64Data)
             val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
 
             val exportsDir = File(activity.cacheDir, "exports").apply { mkdirs() }
+            val exportsBase = exportsDir.canonicalPath.let {
+                if (it.endsWith(File.separator)) it else it + File.separator
+            }
             val outFile = File(exportsDir, safeName)
+            if (!outFile.canonicalPath.startsWith(exportsBase)) return
             outFile.writeBytes(bytes)
 
             val uri = FileProvider.getUriForFile(
@@ -300,6 +372,7 @@ class MonsaJsBridge(
             )
 
             activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = mimeType
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -313,5 +386,19 @@ class MonsaJsBridge(
                 activity.startActivity(chooser)
             }
         }
+    }
+
+    companion object {
+        private const val MAX_EXPORT_BASE64_CHARS = 20_000_000
+        private val ALLOWED_EXPORT_MIME_TYPES = setOf(
+            "application/pdf",
+            "text/csv",
+            "text/markdown",
+            "text/plain",
+            "application/json",
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+        )
     }
 }

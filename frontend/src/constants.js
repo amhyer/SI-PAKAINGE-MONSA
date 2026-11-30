@@ -1,8 +1,22 @@
-export const ROLES = [
-  { id: 'orang_tua', label: 'Orang Tua / Wali Murid', desc: 'Melaporkan kendala anak & memantau penyelesaian' },
-  { id: 'siswa', label: 'Siswa SD (Didampingi Wali)', desc: 'Aduan ramah anak untuk keamanan & kenyamanan kelas' },
-  { id: 'tppk_piket', label: 'Guru Piket / Tim Pengelola & TPPK', desc: 'Verifikasi laporan piket, prioritas rentan & anti-perundungan' },
-  { id: 'admin_sekolah', label: 'Kepala Sekolah / Admin', desc: 'Kelola aduan, laporan Monev PEKPPP & arsitektur multi-sekolah' },
+export const ADMIN_PROVISIONED_ROLES = [
+  { id: 'orang_tua', label: 'Orang Tua / Wali Murid', desc: 'Akun dibuat Admin Sekolah untuk melaporkan kendala anak & memantau penyelesaian' },
+  { id: 'siswa', label: 'Siswa SD (Didampingi Wali)', desc: 'Akun dibuat Admin Sekolah untuk aduan ramah anak & keamanan kelas' },
+  { id: 'tppk_piket', label: 'Guru Piket / Tim Pengelola & TPPK', desc: 'Akun dibuat Admin Sekolah untuk verifikasi laporan piket & anti-perundungan' },
+  { id: 'admin_sekolah', label: 'Kepala Sekolah / Admin', desc: 'Akun dibuat Admin Sekolah untuk kelola aduan, Monev PEKPPP & akun sekolah' },
+];
+
+export const ROLES = ADMIN_PROVISIONED_ROLES;
+
+export const PUBLIC_SELF_REGISTER_ROLE = {
+  id: 'masyarakat_umum',
+  label: 'Masyarakat Umum (Tidak Memiliki Anak Bersekolah)',
+  desc: 'Pendaftaran mandiri khusus warga/pengguna yang tidak memiliki anak bersekolah di UPTD SPF SDN Unggulan Mongisidi 1',
+};
+
+export const PUBLIC_REGISTER_CATEGORIES = [
+  { id: 'Masyarakat Umum', label: 'Masyarakat Umum' },
+  { id: 'Warga Sekitar Sekolah', label: 'Warga Sekitar' },
+  { id: 'Alumni / Mitra Sekolah', label: 'Alumni / Mitra' },
 ];
 
 export const COMPLAINT_CATEGORIES = [

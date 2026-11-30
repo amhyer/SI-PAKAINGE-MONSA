@@ -106,6 +106,23 @@
           "type": "string",
           "description": "Optional target school handling unit (max 100 chars)"
         },
+        "staffResponse": {
+          "type": "string",
+          "description": "Official school staff follow-up reply to the reporter (max 2000 chars)"
+        },
+        "respondedByName": {
+          "type": "string",
+          "description": "Display name of the teacher, principal, or school admin who replied (max 100 chars)"
+        },
+        "respondedByRole": {
+          "type": "string",
+          "description": "Role label of the staff responder (max 60 chars)"
+        },
+        "respondedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when staff submitted the latest follow-up reply"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -229,6 +246,127 @@
         "read",
         "createdAt"
       ]
+    },
+    "StaffRoleAssignment": {
+      "title": "StaffRoleAssignment",
+      "description": "Email-keyed school staff RBAC assignment managed by School Admins for Principal (Kepala Sekolah), Teachers/TPPK (Guru), and co-Admins",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase Google email matching the document ID (5-150 chars)"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full name of the staff member (1-100 chars)"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "kepala_sekolah", "guru"],
+          "description": "Assigned school staff role"
+        },
+        "unitLabel": {
+          "type": "string",
+          "description": "Optional role unit or class label (max 80 chars)"
+        },
+        "assignedByEmail": {
+          "type": "string",
+          "description": "Email of the School Admin who assigned the role (max 150 chars)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "StaffFcmToken": {
+      "title": "StaffFcmToken",
+      "description": "FCM device registration token for verified School Staff (Admin Sekolah, Kepala Sekolah, Guru/TPPK) receiving real-time new complaint alerts",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Staff member Firebase Auth UID matching the document ID"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified lowercase Google email (5-150 chars)"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the staff member (1-100 chars)"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "kepala_sekolah", "guru"],
+          "description": "Verified school staff role"
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Firebase Cloud Messaging device registration token (20-512 chars)"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "web"],
+          "description": "Client platform"
+        },
+        "topics": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Subscribed FCM alert topics (max 10 topics)"
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether push alerts are currently enabled on this device"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "email", "displayName", "role", "fcmToken", "platform", "notificationsEnabled", "updatedAt"]
+    },
+    "UserFcmToken": {
+      "title": "UserFcmToken",
+      "description": "Per-user Web/Android FCM registration token for receiving real-time complaint status updates from school admins",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Firebase Cloud Messaging device registration token (20-512 chars)"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["web", "android"],
+          "description": "Client platform"
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Optional browser or device label (max 120 chars)"
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether real-time push notifications are enabled on this device"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "fcmToken", "platform", "notificationsEnabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -247,6 +385,18 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/StatusNotification" },
       "description": "Per-user real-time complaint status change notifications"
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/UserFcmToken" },
+      "description": "Per-user FCM registration tokens for real-time status update push notifications"
+    },
+    "/schoolStaffRoles/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffRoleAssignment" },
+      "description": "Email-keyed school staff access registry (Admin Sekolah, Kepala Sekolah, Guru/TPPK)"
+    },
+    "/staffFcmTokens/{userId}": {
+      "schema": { "$ref": "#/entities/StaffFcmToken" },
+      "description": "FCM push notification device token registry for verified school staff"
     }
   }
 }

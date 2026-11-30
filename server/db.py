@@ -349,6 +349,19 @@ def init_db():
             t_row = cur.execute("SELECT id FROM school_tenants WHERE is_primary_owner = 1 ORDER BY id ASC LIMIT 1").fetchone()
             if t_row:
                 seed_transparency_and_fkp(cur, t_row[0], now_iso())
+                has_admin_username = cur.execute(
+                    "SELECT 1 FROM users WHERE tenant_id = ? AND LOWER(phone_or_email) = 'admin'",
+                    (t_row[0],),
+                ).fetchone()
+                if not has_admin_username:
+                    cur.execute(
+                        """
+                        UPDATE users
+                        SET phone_or_email = 'admin'
+                        WHERE tenant_id = ? AND LOWER(phone_or_email) = 'admin@monsa.sch.id' AND role = 'admin_sekolah'
+                        """,
+                        (t_row[0],),
+                    )
 
         conn.commit()
     finally:
@@ -456,7 +469,7 @@ def seed_data(conn):
         (t_id, "Ibu Kartini (Orang Tua Kelas IV)", "081241001101", hash_pw("demo123"), "orang_tua", "Andi Rafif", "Kelas IV-A", "Orang tua murid UPTD SPF SDN Unggulan Mongisidi 1", "verified"),
         (t_id, "Andi Rafif (Siswa Kelas IV)", "081344002202", hash_pw("demo123"), "siswa", "Andi Rafif", "Kelas IV-A", "Siswa kelas IV-A", "verified"),
         (t_id, "Tim TPPK & Piket Sekolah", "081144003303", hash_pw("demo123"), "tppk_piket", "", "", "Tim Pengelola Layanan, Pengaduan & TPPK (SK 421.2/047)", "verified"),
-        (t_id, "Andi Windayani, S.Pd., M.Pd. (Kepsek/Admin)", "admin@monsa.sch.id", hash_pw("demo123"), "admin_sekolah", "", "", "Kepala UPTD SPF SDN Unggulan Mongisidi 1 (NIP 198112072007012013)", "verified"),
+        (t_id, "Andi Windayani, S.Pd., M.Pd. (Kepsek/Admin)", "admin", hash_pw("demo123"), "admin_sekolah", "", "", "Kepala UPTD SPF SDN Unggulan Mongisidi 1 (NIP 198112072007012013)", "verified"),
         (t_id, "Pak Baso (Calon Staf TU)", "085299007707", hash_pw("demo123"), "tppk_piket", "", "", "Pendaftar mandiri staf pengaduan menunggu persetujuan Kepala Sekolah", "pending"),
     ]
     for u in demo_users:

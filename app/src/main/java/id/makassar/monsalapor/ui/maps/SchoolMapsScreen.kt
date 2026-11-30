@@ -69,8 +69,11 @@ fun SchoolMapsScreen(
     var query by remember { mutableStateOf("") }
 
     fun openExternalUri(uriString: String) {
+        val parsed = runCatching { uriString.trim().toUri() }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme !in setOf("https", "http", "geo")) return
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, uriString.toUri()).apply {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

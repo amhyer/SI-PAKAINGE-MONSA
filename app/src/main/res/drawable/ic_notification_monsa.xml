@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome shield, star, and open book silhouette for Android status bar notifications -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2 L4,5.2 V11.5 C4,16.5 7.4,20.8 12,22 C16.6,20.8 20,16.5 20,11.5 V5.2 L12,2 Z M12,3.8 L18.2,6.3 V11.5 C18.2,15.5 15.5,19.1 12,20.2 C8.5,19.1 5.8,15.5 5.8,11.5 V6.3 L12,3.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,5.6 L12.7,7.2 L14.4,7.4 L13.1,8.5 L13.5,10.2 L12,9.3 L10.5,10.2 L10.9,8.5 L9.6,7.4 L11.3,7.2 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7.3,11.4 C9.1,11.4 10.7,11.9 11.6,12.8 V16.9 C10.6,16.2 9.0,15.8 7.3,15.8 Z M16.7,11.4 C14.9,11.4 13.3,11.9 12.4,12.8 V16.9 C13.4,16.2 15.0,15.8 16.7,15.8 Z" />
+</vector>

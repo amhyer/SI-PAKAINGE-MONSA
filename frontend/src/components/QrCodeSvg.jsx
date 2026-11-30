@@ -1,45 +1,52 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
-export default function QrCodeSvg({ value, size = 148, label = 'QR Code Lacak Tiket' }) {
-  const [svgMarkup, setSvgMarkup] = useState('');
+export default function QrCodeSvg({
+  value,
+  size = 148,
+  label = 'QR Code Lacak Tiket',
+  caption = 'Pindai QR untuk Cek Balasan',
+}) {
+  const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
     let active = true;
     if (!value) {
-      setSvgMarkup('');
+      setQrDataUrl('');
       return;
     }
-    QRCode.toString(value, {
-      type: 'svg',
+    QRCode.toDataURL(value, {
       margin: 1,
       width: size,
       color: { dark: '#0B2D52', light: '#FFFFFF' },
     })
-      .then((svg) => {
-        if (active) setSvgMarkup(svg);
+      .then((dataUrl) => {
+        if (active) setQrDataUrl(dataUrl);
       })
       .catch(() => {
-        if (active) setSvgMarkup('');
+        if (active) setQrDataUrl('');
       });
     return () => {
       active = false;
     };
   }, [value, size]);
 
-  if (!svgMarkup) return null;
+  if (!qrDataUrl) return null;
 
   return (
     <div
       className="inline-flex flex-col items-center bg-white p-2 rounded-2xl border border-slate-200 shadow-xs"
       aria-label={label}
     >
-      <div
-        className="leading-none"
+      <img
+        src={qrDataUrl}
+        alt={label}
+        width={size}
+        height={size}
+        className="block rounded-lg"
         style={{ width: size, height: size }}
-        dangerouslySetInnerHTML={{ __html: svgMarkup }}
       />
-      <span className="text-[9px] font-bold text-slate-500 mt-1">Pindai QR untuk Cek Balasan</span>
+      {caption && <span className="text-[9px] font-bold text-slate-500 mt-1">{caption}</span>}
     </div>
   );
 }

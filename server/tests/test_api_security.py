@@ -161,11 +161,16 @@ def test_isolasi_antar_tenant(live_server):
     )
     assert status == 201, f"create tenant gagal: {status} {created}"
 
-    # 2) Daftarkan orang tua di tenant baru.
+    # 2) Daftarkan masyarakat umum (non-orang tua siswa) di tenant baru.
     status, reg, _ = live_server.request(
         "POST", "/api/auth/register",
-        {"full_name": "Pengguna Uji Isolasi", "phone_or_email": "uji.isolasi@tes.id",
-         "password": "katauji123", "role": "orang_tua"},
+        {
+            "full_name": "Pengguna Uji Isolasi",
+            "phone_or_email": "uji.isolasi@tes.id",
+            "password": "KataUji2026!",
+            "role": "masyarakat_umum",
+            "no_enrolled_child_confirmed": True,
+        },
         tenant="TES-ISO",
     )
     assert status == 201, f"register tenant-2 gagal: {status} {reg}"
@@ -191,3 +196,69 @@ def test_isolasi_antar_tenant(live_server):
     assert status == 200
     assert own["total"] == 0
     assert own["items"] == []
+
+
+def test_kebijakan_akun_admin_dan_pendaftar_non_wali(live_server):
+    # 1) Pendaftaran mandiri untuk peran orang_tua/siswa/staf harus ditolak (403).
+    for forbidden_role in ("orang_tua", "siswa", "tppk_piket", "admin_sekolah"):
+        status, _, _ = live_server.request(
+            "POST", "/api/auth/register",
+            {
+                "full_name": "Percobaan Daftar",
+                "phone_or_email": f"{forbidden_role}@tes.id",
+                "password": "Monsa2026!",
+                "role": forbidden_role,
+                "no_enrolled_child_confirmed": True,
+            },
+        )
+        assert status == 403, f"Self-register role={forbidden_role} harus ditolak 403, bukan {status}"
+
+    # 2) Pendaftar masyarakat_umum tanpa konfirmasi tidak punya anak bersekolah -> 400.
+    status, _, _ = live_server.request(
+        "POST", "/api/auth/register",
+        {
+            "full_name": "Warga Tanpa Konfirmasi",
+            "phone_or_email": "warga.noconfirm@tes.id",
+            "password": "Monsa2026!",
+            "role": "masyarakat_umum",
+            "no_enrolled_child_confirmed": False,
+        },
+    )
+    assert status == 400
+
+    # 3) Admin sekolah dapat membuat akun + kata sandi untuk Orang Tua Murid via POST /api/admin/users.
+    status, admin = live_server.login("admin@monsa.sch.id", "demo123")
+    assert status == 200
+    status, created, _ = live_server.request(
+        "POST", "/api/admin/users",
+        {
+            "full_name": "Ibu Rahma (Wali Kelas V-B)",
+            "phone_or_email": "rahma.wali@monsa.sch.id",
+            "password": "WaliMonsa2026!",
+            "role": "orang_tua",
+            "student_name": "Ananda Farel",
+            "student_class": "Kelas V-B",
+        },
+        token=admin["token"],
+    )
+    assert status == 201, f"Admin create user gagal: {status} {created}"
+    assert created["user"]["role"] == "orang_tua"
+    assert created["user"]["verification_status"] == "verified"
+
+    # 4) Akun buatan admin dapat langsung login dengan email & kata sandi.
+    status, logged_in = live_server.login("rahma.wali@monsa.sch.id", "WaliMonsa2026!")
+    assert status == 200
+    assert logged_in["user"]["role"] == "orang_tua"
+
+    # 5) Non-admin tidak boleh membuat akun lewat POST /api/admin/users -> 403.
+    status, _, _ = live_server.request(
+        "POST", "/api/admin/users",
+        {
+            "full_name": "Akun Ilegal",
+            "phone_or_email": "ilegal@tes.id",
+            "password": "Monsa2026!",
+            "role": "orang_tua",
+        },
+        token=logged_in["token"],
+    )
+    assert status == 403

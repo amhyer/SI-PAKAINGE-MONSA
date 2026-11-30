@@ -21,8 +21,28 @@ import {
   Square,
   AudioLines,
   Link2,
+  Database,
+  RefreshCw,
+  ArrowLeft,
+  CloudUpload,
+  Languages,
+  Volume2,
+  VolumeX,
+  Undo2,
+  QrCode,
+  MapPin,
+  Wrench,
+  X,
 } from 'lucide-react';
-import { apiFetch, pushOfflineQueue } from '../api';
+import { apiFetch } from '../api';
+import { isFirebaseWebConfigured, submitComplaintToFirestore } from '../firebase';
+import {
+  clearComplaintFormDraft,
+  enqueueOfflineComplaint,
+  isLikelyNetworkError,
+  loadComplaintFormDraft,
+  saveComplaintFormDraft,
+} from '../utils/indexedDbComplaints';
 import {
   CHILD_IMPACTS,
   CHILD_LOCATIONS,
@@ -34,7 +54,16 @@ import {
 } from '../constants';
 import { ConfirmModal } from './ConfirmModal';
 import QrCodeSvg from './QrCodeSvg';
-import { isSttSupported, startDictation } from '../utils/speech';
+import FacilityQrScannerModal from './FacilityQrScannerModal';
+import {
+  createDictationSession,
+  formatDictatedText,
+  isSttSupported,
+  isTtsSupported,
+  speakText,
+  SPEECH_LANGUAGES,
+  stopSpeech,
+} from '../utils/speech';
 import { tLabel } from '../utils/i18n';
 
 function compressImageToDataUrl(file) {
@@ -81,12 +110,19 @@ export default function ComplaintFormTab({
   isOnline,
   presetCategory,
   presetRentan,
+  presetFacility,
   onClearPreset,
   onToast,
   onGoTrack,
   onOpenGuestLink,
   onCreated,
   onNeedAuth,
+  onBackToDashboard,
+  pendingOfflineItems = [],
+  firestorePendingWrites = [],
+  isSyncingOffline = false,
+  onSyncOffline,
+  onDeletePendingOffline,
 }) {
   const [category, setCategory] = useState(COMPLAINT_CATEGORIES[0].id);
   const [urgency, setUrgency] = useState('Penting');
@@ -102,6 +138,8 @@ export default function ComplaintFormTab({
   const [childLocation, setChildLocation] = useState(CHILD_LOCATIONS[0]);
 
   const [locationDetail, setLocationDetail] = useState('');
+  const [linkedFacility, setLinkedFacility] = useState(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [studentInfo, setStudentInfo] = useState('');
   const [description, setDescription] = useState('');
   const [photoData, setPhotoData] = useState('');
@@ -119,9 +157,38 @@ export default function ComplaintFormTab({
   const [guestReporterName, setGuestReporterName] = useState('');
   const [guestReceipt, setGuestReceipt] = useState(null);
   const [listening, setListening] = useState(false);
+  const [dictationTarget, setDictationTarget] = useState(null);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [speechLang, setSpeechLang] = useState('id-ID');
+  const [dictationError, setDictationError] = useState('');
+  const [previousDescriptionBeforeDictation, setPreviousDescriptionBeforeDictation] = useState(null);
+  const [readingBack, setReadingBack] = useState(false);
+  const dictationRef = useRef(null);
+  const descriptionInputRef = useRef(null);
+  const sttSupported = isSttSupported();
+  const ttsSupported = isTtsSupported();
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState('');
+  const [draftSavedAt, setDraftSavedAt] = useState('');
+  const draftHydratedRef = useRef(false);
+
+  function applyLinkedFacility(facility, silent = false) {
+    if (!facility) return;
+    setLinkedFacility(facility);
+    setLocationDetail(facility.locationDetail || facility.name || '');
+    if (facility.category && COMPLAINT_CATEGORIES.some((c) => c.id === facility.category)) {
+      setCategory(facility.category);
+    }
+    if (facility.priorityRentan) {
+      setNeedsPriorityAssistance(true);
+      setVulnerableGroup(VULNERABLE_GROUPS[1].id);
+    }
+    if (!silent && onToast) {
+      onToast(`Lokasi fasilitas "${facility.name}" (${facility.code}) berhasil ditautkan via QR.`);
+    }
+  }
 
   useEffect(() => {
     if (presetCategory) {
@@ -131,10 +198,111 @@ export default function ComplaintFormTab({
       setVulnerableGroup(VULNERABLE_GROUPS[1].id);
       setNeedsPriorityAssistance(true);
     }
-    if ((presetCategory || presetRentan) && onClearPreset) {
+    if (presetFacility) {
+      applyLinkedFacility(presetFacility, true);
+    }
+    if ((presetCategory || presetRentan || presetFacility) && onClearPreset) {
       onClearPreset();
     }
-  }, [presetCategory, presetRentan]);
+  }, [presetCategory, presetRentan, presetFacility]);
+
+  useEffect(() => {
+    let active = true;
+    loadComplaintFormDraft()
+      .then((saved) => {
+        if (!active || !saved) return;
+        const hasContent = Boolean(
+          saved.description ||
+            saved.locationDetail ||
+            saved.studentInfo ||
+            saved.photoData ||
+            saved.audioEvidence ||
+            saved.specialNeedNote
+        );
+        if (!hasContent) return;
+        if (saved.category) setCategory(saved.category);
+        if (saved.urgency) setUrgency(saved.urgency);
+        if (saved.vulnerableGroup) setVulnerableGroup(saved.vulnerableGroup);
+        if (typeof saved.needsPriorityAssistance === 'boolean') {
+          setNeedsPriorityAssistance(saved.needsPriorityAssistance);
+        }
+        if (saved.disabilityType) setDisabilityType(saved.disabilityType);
+        if (saved.specialNeedNote) setSpecialNeedNote(saved.specialNeedNote);
+        if (saved.locationDetail) setLocationDetail(saved.locationDetail);
+        if (saved.linkedFacility) setLinkedFacility(saved.linkedFacility);
+        if (saved.studentInfo) setStudentInfo(saved.studentInfo);
+        if (saved.description) setDescription(saved.description);
+        if (saved.photoData) setPhotoData(saved.photoData);
+        if (saved.photoName) setPhotoName(saved.photoName);
+        if (saved.audioEvidence) setAudioEvidence(saved.audioEvidence);
+        if (typeof saved.isAnonymous === 'boolean') setIsAnonymous(saved.isAnonymous);
+        if (saved.guestReporterName) setGuestReporterName(saved.guestReporterName);
+        setDraftRestoredAt(saved.saved_at || new Date().toISOString());
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) draftHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current) return undefined;
+    const hasContent = Boolean(
+      description.trim() ||
+        locationDetail.trim() ||
+        linkedFacility ||
+        studentInfo.trim() ||
+        photoData ||
+        audioEvidence ||
+        specialNeedNote.trim()
+    );
+    const timer = setTimeout(() => {
+      if (!hasContent) {
+        clearComplaintFormDraft().catch(() => {});
+        setDraftSavedAt('');
+        return;
+      }
+      saveComplaintFormDraft({
+        category,
+        urgency,
+        vulnerableGroup,
+        needsPriorityAssistance,
+        disabilityType,
+        specialNeedNote,
+        locationDetail,
+        linkedFacility,
+        studentInfo,
+        description,
+        photoData,
+        photoName,
+        audioEvidence,
+        isAnonymous,
+        guestReporterName,
+      })
+        .then((saved) => setDraftSavedAt(saved?.saved_at || new Date().toISOString()))
+        .catch(() => {});
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [
+    category,
+    urgency,
+    vulnerableGroup,
+    needsPriorityAssistance,
+    disabilityType,
+    specialNeedNote,
+    locationDetail,
+    linkedFacility,
+    studentInfo,
+    description,
+    photoData,
+    photoName,
+    audioEvidence,
+    isAnonymous,
+    guestReporterName,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -142,10 +310,18 @@ export default function ComplaintFormTab({
       if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
         mediaRecRef.current.stop();
       }
+      if (dictationRef.current) {
+        dictationRef.current.abort();
+        dictationRef.current = null;
+      }
+      stopSpeech();
     };
   }, []);
 
   const isGuestMode = !user;
+  const usesFirestorePersistence = Boolean(
+    user?.uid && user?.auth_provider === 'firebase_google' && isFirebaseWebConfigured()
+  );
 
   function saveGuestTicketLocal(code, pin, cat) {
     try {
@@ -157,22 +333,116 @@ export default function ComplaintFormTab({
     }
   }
 
-  function handleDictation() {
-    if (listening) return;
-    setListening(true);
-    startDictation({
-      onResult: (text) => {
-        setDescription((prev) => (prev ? `${prev.trim()} ${text}` : text));
-        onToast && onToast('Suara berhasil diubah menjadi teks.');
-      },
-      onError: (msg) => {
-        onToast && onToast(msg, 'error');
-      },
-      onEnd: () => setListening(false),
+  function stopDictationSession() {
+    if (dictationRef.current) {
+      dictationRef.current.stop();
+      dictationRef.current = null;
+    }
+    setListening(false);
+    setDictationTarget(null);
+    setInterimTranscript('');
+  }
+
+  function handleToggleReadback() {
+    if (readingBack) {
+      stopSpeech();
+      setReadingBack(false);
+      return;
+    }
+    const textToRead = description.trim();
+    if (!textToRead) {
+      onToast && onToast('Belum ada teks keluhan untuk dibacakan.', 'error');
+      return;
+    }
+    if (listening) {
+      stopDictationSession();
+    }
+    speakText(`Isi pengaduan Anda: ${textToRead}`, (active) => {
+      setReadingBack(active);
     });
   }
 
+  function handleUndoLastDictation() {
+    if (previousDescriptionBeforeDictation === null) return;
+    setDescription(previousDescriptionBeforeDictation);
+    setPreviousDescriptionBeforeDictation(null);
+    onToast && onToast('Hasil dikte suara terakhir dibatalkan.');
+  }
+
+  function handleToggleDictation(target = 'description') {
+    setDictationError('');
+    if (readingBack) {
+      stopSpeech();
+      setReadingBack(false);
+    }
+
+    if (listening && dictationTarget === target) {
+      stopDictationSession();
+      onToast && onToast('Dikte suara dihentikan.');
+      return;
+    }
+
+    if (dictationRef.current) {
+      dictationRef.current.abort();
+      dictationRef.current = null;
+    }
+
+    if (recordingAudio) {
+      stopVoiceNote();
+    }
+
+    const isContinuousTarget = target === 'description';
+    const session = createDictationSession({
+      lang: speechLang,
+      continuous: isContinuousTarget,
+      interimResults: true,
+      autoRestart: isContinuousTarget,
+      onStart: () => {
+        setListening(true);
+        setDictationTarget(target);
+        setInterimTranscript('');
+      },
+      onInterim: (interim) => {
+        setInterimTranscript(interim);
+      },
+      onFinal: (finalChunk) => {
+        if (target === 'location') {
+          setLocationDetail((prev) => formatDictatedText(prev, finalChunk));
+        } else if (target === 'specialNeed') {
+          setSpecialNeedNote((prev) => formatDictatedText(prev, finalChunk));
+        } else {
+          setDescription((prev) => {
+            setPreviousDescriptionBeforeDictation(prev);
+            return formatDictatedText(prev, finalChunk);
+          });
+        }
+      },
+      onError: (msg) => {
+        setDictationError(msg);
+        onToast && onToast(msg, 'error');
+      },
+      onEnd: () => {
+        setListening(false);
+        setDictationTarget(null);
+        setInterimTranscript('');
+        dictationRef.current = null;
+      },
+    });
+
+    if (!session) return;
+    dictationRef.current = session;
+    const started = session.start();
+    if (!started) {
+      dictationRef.current = null;
+      setListening(false);
+      setDictationTarget(null);
+    }
+  }
+
   async function startVoiceNote() {
+    if (listening) {
+      stopDictationSession();
+    }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       onToast && onToast('Perekam suara (MediaRecorder) tidak didukung di browser/perangkat ini.', 'error');
       return;
@@ -255,11 +525,26 @@ export default function ComplaintFormTab({
     setChildImpacts((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  function resetFormFields() {
+    setDescription('');
+    setLocationDetail('');
+    setLinkedFacility(null);
+    setStudentInfo('');
+    setPhotoData('');
+    setPhotoName('');
+    setAudioEvidence('');
+    setDisabilityType('');
+    setSpecialNeedNote('');
+    setChildImpacts([]);
+    setGuestReporterName('');
+    setVulnerableGroup(VULNERABLE_GROUPS[0].id);
+    setNeedsPriorityAssistance(false);
+    setDraftRestoredAt('');
+    setDraftSavedAt('');
+    clearComplaintFormDraft().catch(() => {});
+  }
+
   function handleChildEmergencySubmit() {
-    if (isGuestMode && !isOnline) {
-      setFeedback({ type: 'error', text: 'Tombol Darurat Tanpa Akun butuh internet. Atau masuk di tab Akun untuk antrean offline.' });
-      return;
-    }
     const impactLabels = CHILD_IMPACTS.filter((im) => childImpacts.includes(im.id)).map((im) => im.label);
     const autoDesc =
       `[LAPOR DARURAT MODE ANAK] Kejadian: ${childIssue.id}. Lokasi: ${childLocation}.` +
@@ -294,24 +579,62 @@ export default function ComplaintFormTab({
     }
     const isVulnerableSelected = vulnerableGroup !== VULNERABLE_GROUPS[0].id;
     const isPriority = needsPriorityAssistance || isVulnerableSelected || Boolean(disabilityType);
-    if (isGuestMode && !isOnline) {
-      setFeedback({ type: 'error', text: 'Lapor Cepat Tanpa Akun memerlukan koneksi internet agar server dapat menerbitkan PIN 6-digit. Silakan masuk di tab Akun untuk antrean offline.' });
-      return;
-    }
+    const offlineStorageLabel = usesFirestorePersistence ? 'Firestore Persistent Storage' : 'IndexedDB';
     setConfirmState({
-      title: isGuestMode ? 'Kirim Lapor Cepat Tanpa Akun?' : isOnline ? 'Konfirmasi Kirim Pengaduan' : 'Simpan Laporan Offline?',
+      title: !isOnline
+        ? `Simpan Pengaduan di Antrean Offline (${offlineStorageLabel})?`
+        : isGuestMode
+          ? 'Kirim Lapor Cepat Tanpa Akun?'
+          : 'Konfirmasi Kirim Pengaduan',
       message:
         `Kategori: ${category}\n` +
         `Urgensi: ${urgency}${isPriority ? ' (Jalur Prioritas Inklusi/Rentan)' : ''}\n` +
         `Identitas: ${isAnonymous ? 'Anonim (Dilindungi UU PDP)' : isGuestMode ? (guestReporterName.trim() || 'Warga Sekolah (Lapor Cepat)') : user.full_name}\n\n` +
-        `${isGuestMode ? 'Setelah terkirim, Anda akan menerima Kode Tiket, PIN 6-Digit, & QR Lacak 1-Klik.' : isOnline ? 'Pastikan data sudah benar sebelum dikirim ke sekolah.' : 'Perangkat offline: laporan disimpan lokal dan otomatis dikirim saat online.'}`,
-      confirmLabel: isOnline ? 'Ya, Kirim Pengaduan' : 'Ya, Simpan Offline',
+        `${!isOnline
+          ? usesFirestorePersistence
+            ? 'Perangkat sedang offline: pengaduan akan disimpan aman ke cache persisten Cloud Firestore dan otomatis tersinkronisasi saat koneksi internet kembali.'
+            : 'Perangkat sedang offline: pengaduan (termasuk foto & suara) akan disimpan aman ke IndexedDB perangkat dan dikirim otomatis saat koneksi internet kembali.'
+          : isGuestMode
+            ? 'Setelah terkirim, Anda akan menerima Kode Tiket, PIN 6-Digit, & QR Lacak 1-Klik.'
+            : 'Pastikan data sudah benar sebelum dikirim ke sekolah.'}`,
+      confirmLabel: isOnline
+        ? 'Ya, Kirim Pengaduan'
+        : usesFirestorePersistence
+          ? 'Ya, Simpan ke Antrean Firestore'
+          : 'Ya, Simpan di IndexedDB',
       tone: 'primary',
       onConfirm: () => executeSubmit(),
     });
   }
 
+  async function saveComplaintToIndexedDb(payload, reasonText = '') {
+    const endpoint = isGuestMode ? '/api/complaints/guest' : '/api/complaints';
+    const record = await enqueueOfflineComplaint({
+      payload,
+      endpoint,
+      mode: isGuestMode ? 'guest' : 'authenticated',
+      authorRole: user?.role || 'tamu',
+      authorName: isAnonymous
+        ? 'Anonim (UU PDP)'
+        : user?.full_name || guestReporterName.trim() || 'Warga Sekolah',
+    });
+    resetFormFields();
+    setConfirmState(null);
+    setFeedback({
+      type: 'offline',
+      localTicketCode: record.local_ticket_code,
+      text:
+        reasonText ||
+        `Perangkat sedang offline. Laporan ${record.local_ticket_code} (termasuk foto & pesan suara) tersimpan aman di database lokal IndexedDB dan akan disinkronkan otomatis saat sinyal internet kembali.`,
+    });
+    onToast && onToast(`Laporan ${record.local_ticket_code} tersimpan lokal di IndexedDB.`, 'success');
+    onCreated && onCreated(null, { queuedOffline: true, record });
+  }
+
   async function executeSubmit(overridePayload = null) {
+    if (listening) {
+      stopDictationSession();
+    }
     const isVulnerableSelected = vulnerableGroup !== VULNERABLE_GROUPS[0].id;
     const payload = overridePayload || {
       category,
@@ -323,6 +646,10 @@ export default function ComplaintFormTab({
       child_mode: childMode,
       impact_tags: childImpacts,
       location_detail: locationDetail,
+      facility_code: linkedFacility?.code || '',
+      facility_name: linkedFacility?.name || '',
+      facility_building: linkedFacility?.building || '',
+      equipment_tag: linkedFacility?.equipment || '',
       student_info: studentInfo,
       description: description.trim() || '[Lampiran Pesan Suara Pelapor]',
       photo_data: photoData,
@@ -331,26 +658,61 @@ export default function ComplaintFormTab({
       ...(isGuestMode && !isAnonymous ? { reporter_name: guestReporterName.trim() } : {}),
     };
 
-    if (!isOnline && !isGuestMode) {
-      pushOfflineQueue(payload);
-      setDescription('');
-      setLocationDetail('');
-      setStudentInfo('');
-      setPhotoData('');
-      setPhotoName('');
-      setAudioEvidence('');
-      setDisabilityType('');
-      setSpecialNeedNote('');
-      setChildImpacts([]);
-      setVulnerableGroup(VULNERABLE_GROUPS[0].id);
-      setNeedsPriorityAssistance(false);
-      setConfirmState(null);
-      setFeedback({
-        type: 'offline',
-        text: 'Perangkat sedang offline. Laporan (termasuk foto & suara) disimpan di Antrean Lokal dan otomatis terkirim saat sinyal kembali.',
-      });
-      onToast && onToast('Laporan tersimpan di antrean offline.', 'success');
-      onCreated && onCreated();
+    if (usesFirestorePersistence) {
+      setSubmitting(true);
+      setFeedback(null);
+      setGuestReceipt(null);
+      try {
+        const res = await submitComplaintToFirestore({
+          userId: user.uid,
+          payload,
+          reporterDisplayName: user.full_name || user.email || '',
+        });
+        resetFormFields();
+        if (res.queuedOffline) {
+          setFeedback({
+            type: 'offline',
+            localTicketCode: res.item.ticket_code,
+            text: `Perangkat sedang offline atau jaringan lambat. Pengaduan ${res.item.ticket_code} telah disimpan aman di Firestore Persistent Storage dan akan disinkronkan otomatis ke Cloud saat koneksi kembali.`,
+          });
+          onToast &&
+            onToast(
+              `Tiket ${res.item.ticket_code} masuk antrean offline Firestore (otomatis sinkron saat online).`,
+              'success'
+            );
+        } else {
+          setFeedback({
+            type: 'success',
+            text: `Laporan terkirim ke Cloud Firestore! Kode Tiket: ${res.item.ticket_code} (Diteruskan ke ${res.item.routed_to}).`,
+            notification: null,
+          });
+          onToast && onToast(`Pengaduan ${res.item.ticket_code} tersimpan di Cloud Firestore!`);
+        }
+        onCreated && onCreated(res.item, { queuedOffline: res.queuedOffline, engine: 'firestore' });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: err?.message || 'Gagal menyimpan pengaduan ke penyimpanan persisten Firestore.',
+        });
+        onToast && onToast(err?.message || 'Gagal menyimpan pengaduan ke Firestore.', 'error');
+      } finally {
+        setSubmitting(false);
+        setConfirmState(null);
+      }
+      return;
+    }
+
+    if (!isOnline) {
+      setSubmitting(true);
+      try {
+        await saveComplaintToIndexedDb(payload);
+      } catch (err) {
+        setFeedback({ type: 'error', text: err?.message || 'Gagal menyimpan pengaduan ke IndexedDB lokal.' });
+        onToast && onToast('Gagal menyimpan laporan offline.', 'error');
+      } finally {
+        setSubmitting(false);
+        setConfirmState(null);
+      }
       return;
     }
 
@@ -363,18 +725,7 @@ export default function ComplaintFormTab({
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setDescription('');
-      setLocationDetail('');
-      setStudentInfo('');
-      setPhotoData('');
-      setPhotoName('');
-      setAudioEvidence('');
-      setDisabilityType('');
-      setSpecialNeedNote('');
-      setChildImpacts([]);
-      setGuestReporterName('');
-      setVulnerableGroup(VULNERABLE_GROUPS[0].id);
-      setNeedsPriorityAssistance(false);
+      resetFormFields();
       if (isGuestMode && res.guest_pin) {
         const code = res.guest_ticket_code || res.item.ticket_code;
         saveGuestTicketLocal(code, res.guest_pin, res.item.category);
@@ -393,6 +744,17 @@ export default function ComplaintFormTab({
       onToast && onToast(`Pengaduan ${res.item.ticket_code} berhasil dikirim!`);
       onCreated && onCreated(res.item);
     } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        try {
+          await saveComplaintToIndexedDb(
+            payload,
+            'Koneksi ke server sekolah terputus saat mengirim. Pengaduan otomatis dialihkan ke database lokal IndexedDB dan akan segera disinkronkan begitu jaringan stabil.'
+          );
+          return;
+        } catch {
+          // Fall through to error display
+        }
+      }
       setFeedback({ type: 'error', text: err.message });
       onToast && onToast(err.message, 'error');
     } finally {
@@ -403,6 +765,17 @@ export default function ComplaintFormTab({
 
   return (
     <div className="space-y-4">
+      {onBackToDashboard && (
+        <button
+          type="button"
+          onClick={onBackToDashboard}
+          data-testid="form-back-to-dashboard-btn"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-[#0B2D52] hover:bg-slate-50 shadow-2xs transition cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" /> Kembali ke Dashboard
+        </button>
+      )}
+
       <div className="bg-gradient-to-r from-[#0B2D52] to-[#0E7490] rounded-3xl p-4 text-white space-y-2.5">
         <div className="flex items-start gap-3">
           <ShieldCheck className="w-6 h-6 text-cyan-200 shrink-0 mt-0.5" />
@@ -430,6 +803,381 @@ export default function ComplaintFormTab({
           </div>
         )}
       </div>
+
+      {/* Kartu Inklusi: Input Pengaduan Suara ke Teks (Web Speech API) */}
+      <div
+        data-testid="inclusive-voice-hero-card"
+        className={`rounded-3xl p-4 border-2 transition space-y-2.5 ${
+          listening && dictationTarget === 'description'
+            ? 'bg-rose-50/90 border-rose-400 shadow-sm'
+            : 'bg-gradient-to-br from-cyan-50 via-white to-emerald-50/70 border-cyan-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                listening && dictationTarget === 'description'
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : 'bg-[#0B2D52] text-white'
+              }`}
+            >
+              <Mic className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="text-xs font-extrabold text-[#0B2D52]">
+                  Lapor Tanpa Mengetik · Input Suara ke Teks (Inklusi)
+                </h3>
+                <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-900 border border-cyan-300">
+                  Web Speech API
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Dirancang untuk memudahkan orang tua, lansia, dan penyandang disabilitas: cukup ucapkan keluhan Anda, sistem otomatis menuliskannya ke formulir. Ucapkan <em>&ldquo;titik&rdquo;</em>, <em>&ldquo;koma&rdquo;</em>, atau <em>&ldquo;baris baru&rdquo;</em> untuk tanda baca.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {sttSupported ? (
+              <button
+                type="button"
+                data-testid="inclusive-voice-quick-btn"
+                aria-pressed={listening && dictationTarget === 'description'}
+                onClick={() => {
+                  handleToggleDictation('description');
+                  if (!listening) {
+                    descriptionInputRef.current?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'center',
+                    });
+                  }
+                }}
+                className={`min-h-[48px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center gap-2 shadow-sm transition cursor-pointer ${
+                  listening && dictationTarget === 'description'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-rose-300'
+                    : 'bg-[#0B2D52] hover:bg-[#0F4C75] text-white'
+                }`}
+              >
+                {listening && dictationTarget === 'description' ? (
+                  <>
+                    <MicOff className="w-4 h-4 animate-pulse" /> Hentikan Dikte
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4 text-amber-300" /> Bicara Sekarang
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={recordingAudio ? stopVoiceNote : startVoiceNote}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <AudioLines className="w-4 h-4" />
+                {recordingAudio ? `Stop Rekaman (${recordSeconds}d)` : 'Rekam Pesan Suara'}
+              </button>
+            )}
+
+            {ttsSupported && description.trim().length > 0 && (
+              <button
+                type="button"
+                data-testid="inclusive-voice-readback-btn"
+                onClick={handleToggleReadback}
+                className={`min-h-[48px] px-3.5 py-2.5 rounded-2xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  readingBack
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white hover:bg-emerald-50 text-[#0B2D52] border-slate-300'
+                }`}
+              >
+                {readingBack ? (
+                  <>
+                    <VolumeX className="w-4 h-4" /> Stop Baca
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-4 h-4 text-[#0E7490]" /> Dengarkan Ulang
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {listening && dictationTarget === 'description' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl bg-white border border-rose-200 px-3 py-2 text-[11px] text-rose-900 font-semibold"
+          >
+            {interimTranscript
+              ? `Sedang menangkap ucapan: "${interimTranscript}"`
+              : 'Mikrofon aktif… silakan ceritakan keluhan Anda dengan suara yang jelas.'}
+          </div>
+        )}
+      </div>
+
+      {/* Kartu Cepat Pemindai QR Fasilitas & Peralatan Sekolah */}
+      <div
+        data-testid="facility-qr-hero-card"
+        className={`rounded-3xl p-4 border-2 transition space-y-2.5 ${
+          linkedFacility
+            ? 'bg-emerald-50/80 border-emerald-300'
+            : 'bg-white border-slate-200 shadow-2xs'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                linkedFacility ? 'bg-emerald-600 text-white' : 'bg-cyan-50 text-[#0B2D52] border border-cyan-200'
+              }`}
+            >
+              <QrCode className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="text-xs font-extrabold text-[#0B2D52]">
+                  {linkedFacility
+                    ? 'Fasilitas Sekolah Tertaut via QR'
+                    : 'Pindai QR Fasilitas & Peralatan Sekolah'}
+                </h3>
+                {linkedFacility && (
+                  <span className="font-mono text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-950">
+                    {linkedFacility.code}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                {linkedFacility
+                  ? `${linkedFacility.name}${linkedFacility.building ? ` · ${linkedFacility.building}` : ''}`
+                  : 'Gunakan kamera untuk memindai stiker QR di ruang kelas, toilet, lab, atau peralatan agar lokasi & kategori laporan terisi otomatis.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="open-facility-qr-scanner-btn"
+              onClick={() => setQrScannerOpen(true)}
+              className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#0B2D52] hover:bg-[#0F4C75] text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-xs cursor-pointer transition"
+            >
+              <QrCode className="w-4 h-4 text-amber-300" />
+              {linkedFacility ? 'Ganti / Pindai Ulang' : 'Pindai QR Kamera'}
+            </button>
+            {linkedFacility && (
+              <button
+                type="button"
+                data-testid="unlink-facility-qr-btn"
+                onClick={() => {
+                  setLinkedFacility(null);
+                  onToast && onToast('Tautan QR fasilitas dilepaskan.');
+                }}
+                aria-label="Lepas tautan QR fasilitas"
+                className="min-w-[44px] min-h-[48px] rounded-2xl bg-white hover:bg-rose-50 border border-slate-300 text-rose-700 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Status Mode Offline Firestore Persistent Storage / IndexedDB & Auto-Draft */}
+      {!isOnline && (
+        <div
+          role="status"
+          data-testid="offline-indexeddb-form-banner"
+          className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-3.5 text-xs text-amber-950 flex items-start gap-2.5"
+        >
+          <div className="w-8 h-8 rounded-2xl bg-amber-500/20 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+            <WifiOff className="w-4 h-4" />
+          </div>
+          <div className="space-y-0.5">
+            <p className="font-extrabold flex items-center gap-1.5 flex-wrap">
+              <span>
+                {usesFirestorePersistence
+                  ? 'Mode Offline Aktif · Antrean Persisten Cloud Firestore'
+                  : 'Mode Offline Aktif · Penyimpanan Lokal IndexedDB'}
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 inline-flex items-center gap-1">
+                <Database className="w-3 h-3" /> Siap Tanpa Internet
+              </span>
+            </p>
+            <p className="text-[11px] text-amber-900 leading-relaxed">
+              {usesFirestorePersistence ? (
+                <>
+                  Pengaduan yang dikirim tanpa internet langsung ditulis ke <strong>Firestore Persistent Storage</strong> perangkat Anda dan akan <strong>disinkronkan otomatis ke Cloud</strong> begitu koneksi internet kembali.
+                </>
+              ) : (
+                <>
+                  Guru dan orang tua tetap dapat mengisi formulir pengaduan lengkap (termasuk foto bukti &amp; pesan suara). Data tersimpan aman di <strong>IndexedDB</strong> perangkat dan otomatis terkirim ke server sekolah begitu koneksi kembali.
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {(draftRestoredAt || draftSavedAt) && (
+        <div
+          data-testid="indexeddb-draft-indicator"
+          className="bg-cyan-50/80 border border-cyan-200 rounded-2xl px-3.5 py-2 text-[11px] text-cyan-950 flex items-center justify-between gap-2 flex-wrap"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Database className="w-3.5 h-3.5 text-[#0E7490] shrink-0" />
+            {draftRestoredAt && !draftSavedAt
+              ? 'Draft pengaduan Anda dipulihkan otomatis dari IndexedDB perangkat.'
+              : 'Isian formulir tersimpan otomatis sebagai draft lokal di IndexedDB.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              resetFormFields();
+              onToast && onToast('Draft lokal dihapus.');
+            }}
+            className="text-[10px] font-extrabold text-rose-700 hover:underline cursor-pointer"
+          >
+            Hapus Draft
+          </button>
+        </div>
+      )}
+
+      {firestorePendingWrites.length > 0 && (
+        <div
+          data-testid="firestore-pending-queue-panel"
+          className="bg-white border-2 border-cyan-300 rounded-3xl p-4 space-y-2.5 shadow-2xs"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-xl bg-cyan-100 text-[#0B2D52] inline-flex items-center justify-center">
+                <CloudUpload className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-xs font-extrabold text-[#0B2D52]">
+                  Antrean Offline Firestore Persistent Storage ({firestorePendingWrites.length})
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {isOnline
+                    ? 'Koneksi aktif — Firestore sedang menyinkronkan antrean otomatis ke Cloud…'
+                    : 'Tersimpan aman di cache persisten Firestore · akan terkirim otomatis saat online.'}
+                </p>
+              </div>
+            </div>
+            <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+              {isOnline ? 'Menyinkronkan Cloud…' : 'Menunggu Sinyal'}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {firestorePendingWrites.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-2xl bg-cyan-50/60 border border-cyan-200 px-3 py-2 flex items-start justify-between gap-2 text-[11px]"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono font-extrabold text-[#0B2D52]">{item.ticket_code}</span>
+                    <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950">
+                      Antrean Offline Firestore
+                    </span>
+                  </div>
+                  <p className="font-bold text-slate-800 truncate">{item.category || 'Pengaduan Sekolah'}</p>
+                  <p className="text-[10px] text-slate-600 line-clamp-1">{item.description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {pendingOfflineItems.length > 0 && (
+        <div
+          data-testid="indexeddb-pending-queue-panel"
+          className="bg-white border-2 border-amber-300 rounded-3xl p-4 space-y-2.5 shadow-2xs"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-xl bg-amber-100 text-amber-800 inline-flex items-center justify-center">
+                <CloudUpload className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-xs font-extrabold text-[#0B2D52]">
+                  Antrean Sinkronisasi Lokal IndexedDB ({pendingOfflineItems.length})
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {isOnline
+                    ? 'Koneksi tersedia — ketuk sinkronkan atau tunggu pengiriman otomatis.'
+                    : 'Menunggu koneksi internet untuk mengirim laporan secara otomatis.'}
+                </p>
+              </div>
+            </div>
+            {isOnline && onSyncOffline && (
+              <button
+                type="button"
+                disabled={isSyncingOffline}
+                onClick={onSyncOffline}
+                data-testid="indexeddb-sync-now-btn"
+                className="px-3 py-1.5 rounded-xl bg-[#0B2D52] hover:bg-[#0F4C75] disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                {isSyncingOffline ? 'Menyinkronkan…' : 'Sinkronkan Sekarang'}
+              </button>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            {pendingOfflineItems.map((item) => (
+              <div
+                key={item.local_id}
+                className="rounded-2xl bg-amber-50/70 border border-amber-200 px-3 py-2 flex items-start justify-between gap-2 text-[11px]"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono font-extrabold text-[#0B2D52]">
+                      {item.local_ticket_code}
+                    </span>
+                    <span
+                      className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
+                        item.sync_status === 'syncing'
+                          ? 'bg-cyan-100 text-cyan-900'
+                          : item.sync_status === 'error'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-200/80 text-amber-950'
+                      }`}
+                    >
+                      {item.sync_status === 'syncing'
+                        ? 'Mengirim…'
+                        : item.sync_status === 'error'
+                          ? 'Gagal Validasi'
+                          : 'Menunggu Sinyal'}
+                    </span>
+                  </div>
+                  <p className="font-bold text-slate-800 truncate">{item.payload?.category || 'Pengaduan Sekolah'}</p>
+                  <p className="text-[10px] text-slate-600 line-clamp-1">
+                    {item.payload?.description}
+                  </p>
+                  {item.last_error && (
+                    <p className="text-[10px] text-rose-700 font-semibold">{item.last_error}</p>
+                  )}
+                </div>
+                {onDeletePendingOffline && item.sync_status !== 'syncing' && (
+                  <button
+                    type="button"
+                    onClick={() => onDeletePendingOffline(item.local_id)}
+                    className="p-1.5 rounded-lg text-rose-700 hover:bg-rose-100 shrink-0 cursor-pointer"
+                    aria-label={`Hapus antrean ${item.local_ticket_code}`}
+                    title="Hapus dari antrean lokal"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Mode Anak & Tombol Lapor Darurat TPPK 1-Ketuk */}
       <div className={`rounded-3xl p-4 border-2 transition space-y-3 ${childMode ? 'bg-rose-50 border-rose-300' : 'bg-white border-rose-200'}`}>
@@ -518,6 +1266,47 @@ export default function ComplaintFormTab({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-extrabold text-slate-900">4. Cerita tambahan (Opsional — bisa lewat suara)</p>
+                {sttSupported && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDictation('child_note')}
+                    data-testid="child-mode-voice-dictation-btn"
+                    aria-pressed={listening && dictationTarget === 'child_note'}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                      listening && dictationTarget === 'child_note'
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'bg-cyan-50 hover:bg-cyan-100 text-[#0B2D52] border border-cyan-200'
+                    }`}
+                  >
+                    {listening && dictationTarget === 'child_note' ? (
+                      <>
+                        <Square className="w-3 h-3" /> Stop Dikte
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3.5 h-3.5" /> Bicara Sekarang
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+              {listening && dictationTarget === 'child_note' && (
+                <p className="text-[11px] text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                  Mendengarkan suara… {interimTranscript ? `"${interimTranscript}"` : 'Silakan ceritakan kejadiannya.'}
+                </p>
+              )}
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Ceritakan singkat atau ketuk Bicara Sekarang untuk mendikte..."
+                className="w-full rounded-xl border border-rose-200 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
             </div>
 
             <button
@@ -737,13 +1526,43 @@ export default function ComplaintFormTab({
           </div>
 
           {(needsPriorityAssistance || disabilityType) && (
-            <input
-              type="text"
-              value={specialNeedNote}
-              onChange={(e) => setSpecialNeedNote(e.target.value)}
-              placeholder="Catatan kebutuhan pendampingan (mis. balas via WA teks / perlu kursi roda di gerbang)"
-              className="w-full rounded-xl border border-cyan-200 px-3 py-1.5 text-xs bg-white"
-            />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-cyan-950">
+                  Catatan Kebutuhan Pendampingan
+                </label>
+                {sttSupported && (
+                  <button
+                    type="button"
+                    data-testid="special-need-voice-btn"
+                    onClick={() => handleToggleDictation('specialNeed')}
+                    aria-pressed={listening && dictationTarget === 'specialNeed'}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                      listening && dictationTarget === 'specialNeed'
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'bg-white hover:bg-cyan-100 text-[#0B2D52] border border-cyan-300'
+                    }`}
+                  >
+                    {listening && dictationTarget === 'specialNeed' ? (
+                      <>
+                        <Square className="w-2.5 h-2.5" /> Stop
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3 h-3" /> Dikte
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={specialNeedNote}
+                onChange={(e) => setSpecialNeedNote(e.target.value)}
+                placeholder="Catatan kebutuhan pendampingan (mis. balas via WA teks / perlu kursi roda di gerbang)"
+                className="w-full rounded-xl border border-cyan-200 px-3 py-1.5 text-xs bg-white"
+              />
+            </div>
           )}
 
           <label className="flex items-center gap-2 text-xs text-cyan-950 font-semibold cursor-pointer">
@@ -777,14 +1596,83 @@ export default function ComplaintFormTab({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Lokasi / Ruang Kelas (Opsional)</label>
+            <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+              <label className="block text-xs font-bold text-slate-700">Lokasi / Ruang Kelas (Opsional)</label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setQrScannerOpen(true)}
+                  data-testid="location-qr-scan-btn"
+                  aria-label="Pindai QR lokasi fasilitas atau peralatan"
+                  className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition bg-[#0B2D52] hover:bg-[#0F4C75] text-white"
+                >
+                  <QrCode className="w-3 h-3 text-amber-300" /> Pindai QR
+                </button>
+                {sttSupported && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDictation('location')}
+                    data-testid="location-voice-dictation-btn"
+                    aria-label="Dikte lokasi kejadian dengan suara"
+                    aria-pressed={listening && dictationTarget === 'location'}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                      listening && dictationTarget === 'location'
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'bg-cyan-50 hover:bg-cyan-100 text-[#0B2D52] border border-cyan-200'
+                    }`}
+                  >
+                    {listening && dictationTarget === 'location' ? (
+                      <>
+                        <Square className="w-2.5 h-2.5" /> Stop
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3 h-3" /> Dikte
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
             <input
               type="text"
               value={locationDetail}
               onChange={(e) => setLocationDetail(e.target.value)}
+              data-testid="complaint-location-input"
               placeholder="Contoh: Kelas 4B, Toilet Disabilitas, Loket TU"
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-600"
             />
+            {linkedFacility && (
+              <div
+                data-testid="linked-facility-inline-badge"
+                className="mt-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[10px] text-emerald-950 space-y-0.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
+                    {linkedFacility.name} ({linkedFacility.code})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLinkedFacility(null)}
+                    className="text-rose-700 font-bold hover:underline cursor-pointer"
+                  >
+                    Lepas
+                  </button>
+                </div>
+                {linkedFacility.equipment && (
+                  <p className="text-emerald-900 inline-flex items-start gap-1">
+                    <Wrench className="w-3 h-3 shrink-0 mt-0.5 text-emerald-700" />
+                    <span>{linkedFacility.equipment}</span>
+                  </p>
+                )}
+              </div>
+            )}
+            {listening && dictationTarget === 'location' && (
+              <p className="mt-1 text-[10px] font-semibold text-rose-700">
+                Mendengarkan lokasi… {interimTranscript ? `"${interimTranscript}"` : 'Sebutkan ruang/lokasi.'}
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Kelas / Info Siswa (Opsional)</label>
@@ -799,29 +1687,63 @@ export default function ComplaintFormTab({
         </div>
 
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <label className="block text-xs font-bold text-slate-700">4. Ceritakan Kejadian atau Rekam Pesan Suara</label>
-            <div className="flex flex-wrap gap-1.5">
-              {isSttSupported() && (
-                <button
-                  type="button"
-                  onClick={handleDictation}
-                  disabled={listening}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 ${
-                    listening
-                      ? 'bg-rose-600 text-white animate-pulse'
-                      : 'bg-cyan-50 hover:bg-cyan-100 text-[#0B2D52] border border-cyan-200'
-                  }`}
-                >
-                  {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                  {listening ? 'Mendengarkan...' : 'Dikte Suara → Teks'}
-                </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                4. Ceritakan Kejadian (Ketik atau Dikte Suara Langsung)
+              </label>
+              <p className="text-[10px] text-slate-500">
+                Orang tua dapat mendiktekan keluhan secara langsung — ucapan otomatis diubah menjadi teks.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sttSupported && (
+                <>
+                  <label className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600">
+                    <Languages className="w-3 h-3 text-cyan-700" />
+                    <select
+                      aria-label="Bahasa pengenal suara"
+                      data-testid="voice-dictation-lang-select"
+                      value={speechLang}
+                      disabled={listening}
+                      onChange={(e) => setSpeechLang(e.target.value)}
+                      className="bg-transparent text-[10px] font-bold text-slate-700 focus:outline-none cursor-pointer disabled:opacity-60"
+                    >
+                      {SPEECH_LANGUAGES.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDictation('description')}
+                    data-testid="voice-dictation-toggle-btn"
+                    aria-pressed={listening && dictationTarget === 'description'}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs ${
+                      listening && dictationTarget === 'description'
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-rose-300'
+                        : 'bg-[#0B2D52] hover:bg-[#0F4C75] text-white'
+                    }`}
+                  >
+                    {listening && dictationTarget === 'description' ? (
+                      <>
+                        <MicOff className="w-3.5 h-3.5 animate-pulse" /> Hentikan Dikte
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3.5 h-3.5" /> Dikte Suara → Teks
+                      </>
+                    )}
+                  </button>
+                </>
               )}
               {!recordingAudio ? (
                 <button
                   type="button"
                   onClick={startVoiceNote}
-                  className="px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300"
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 cursor-pointer"
                 >
                   <AudioLines className="w-3.5 h-3.5" /> Rekam Voice Note
                 </button>
@@ -829,20 +1751,128 @@ export default function ComplaintFormTab({
                 <button
                   type="button"
                   onClick={stopVoiceNote}
-                  className="px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 bg-rose-600 text-white animate-pulse"
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 bg-rose-600 text-white animate-pulse cursor-pointer"
                 >
                   <Square className="w-3 h-3" /> Stop ({recordSeconds}d / 35d)
                 </button>
               )}
             </div>
           </div>
+
+          {listening && dictationTarget === 'description' && (
+            <div
+              data-testid="voice-dictation-live-panel"
+              role="status"
+              aria-live="polite"
+              className="mb-2 rounded-2xl border border-rose-300 bg-rose-50/90 px-3.5 py-2.5 text-xs space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-rose-900 font-extrabold">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-600" />
+                  </span>
+                  <span>Mikrofon Aktif — Silakan diktekan keluhan Anda ({speechLang})</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopDictationSession}
+                  data-testid="voice-dictation-stop-inline-btn"
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5" /> Selesai Bicara
+                </button>
+              </div>
+              <p className="text-[11px] text-rose-800 italic leading-relaxed">
+                {interimTranscript
+                  ? `Teks sementara: "${interimTranscript}"`
+                  : 'Mendengarkan suara Anda… Kata yang diucapkan akan otomatis masuk ke kotak uraian di bawah.'}
+              </p>
+            </div>
+          )}
+
+          {!sttSupported && (
+            <div
+              data-testid="voice-dictation-status-note"
+              className="mb-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 flex items-center gap-2"
+            >
+              <MicOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>
+                Browser ini belum mendukung Web Speech API (Dikte Suara → Teks). Gunakan Google Chrome/Edge/Android, atau ketuk{' '}
+                <strong>Rekam Voice Note</strong> untuk melampirkan rekaman suara.
+              </span>
+            </div>
+          )}
+
+          {dictationError && (
+            <div
+              data-testid="voice-dictation-error-banner"
+              role="alert"
+              className="mb-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800 flex items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {dictationError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDictationError('')}
+                className="text-[10px] font-extrabold text-rose-700 underline shrink-0 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
           <textarea
+            ref={descriptionInputRef}
             rows={4}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Tuliskan kronologi, atau gunakan Dikte Suara / Rekam Voice Note jika lebih nyaman berbicara..."
-            className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-600"
+            data-testid="complaint-description-textarea"
+            placeholder="Tuliskan kronologi, atau ketuk 'Dikte Suara → Teks' untuk mendiktekan keluhan langsung lewat mikrofon..."
+            className={`w-full rounded-2xl border px-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 transition ${
+              listening && dictationTarget === 'description'
+                ? 'border-rose-400 bg-rose-50/20 focus:ring-rose-500'
+                : 'border-slate-200 focus:ring-cyan-600'
+            }`}
           />
+          {(previousDescriptionBeforeDictation !== null || (ttsSupported && description.trim())) && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <span className="text-slate-500">
+                Tips dikte: ucapkan <strong>&ldquo;titik&rdquo;</strong>, <strong>&ldquo;koma&rdquo;</strong>, atau <strong>&ldquo;baris baru&rdquo;</strong>.
+              </span>
+              <div className="flex items-center gap-1.5">
+                {previousDescriptionBeforeDictation !== null && (
+                  <button
+                    type="button"
+                    data-testid="voice-dictation-undo-btn"
+                    onClick={handleUndoLastDictation}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Undo2 className="w-3 h-3" /> Urungkan Dikte Terakhir
+                  </button>
+                )}
+                {ttsSupported && description.trim() && (
+                  <button
+                    type="button"
+                    data-testid="voice-dictation-readback-inline-btn"
+                    onClick={handleToggleReadback}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-50 hover:bg-cyan-100 text-[#0B2D52] border border-cyan-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {readingBack ? (
+                      <>
+                        <VolumeX className="w-3 h-3" /> Hentikan Suara
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3 h-3" /> Bacakan Uraian
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {audioEvidence && (
             <div className="mt-2 bg-amber-50 border border-amber-200 rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex-1 min-w-[180px]">
@@ -936,10 +1966,21 @@ export default function ComplaintFormTab({
         <button
           type="submit"
           disabled={submitting}
-          className="w-full py-3 rounded-2xl bg-[#0B2D52] hover:bg-[#092341] text-white font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+          data-testid="complaint-form-submit-btn"
+          className="w-full py-3 rounded-2xl bg-[#0B2D52] hover:bg-[#092341] text-white font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
         >
-          <Send className="w-4 h-4" />
-          {submitting ? 'Mengirim Pengaduan...' : isOnline ? tLabel(lang, 'formSubmit') : 'Simpan di Antrean Offline'}
+          {isOnline ? <Send className="w-4 h-4" /> : <Database className="w-4 h-4" />}
+          {submitting
+            ? isOnline
+              ? 'Mengirim Pengaduan...'
+              : usesFirestorePersistence
+                ? 'Menyimpan ke Antrean Firestore...'
+                : 'Menyimpan ke IndexedDB...'
+            : isOnline
+              ? tLabel(lang, 'formSubmit')
+              : usesFirestorePersistence
+                ? 'Simpan Offline (Firestore · Otomatis Sinkron)'
+                : 'Simpan Offline (IndexedDB · Otomatis Sinkron)'}
         </button>
       </form>
 
@@ -952,6 +1993,13 @@ export default function ComplaintFormTab({
         loading={submitting}
         onConfirm={() => confirmState?.onConfirm && confirmState.onConfirm()}
         onCancel={() => setConfirmState(null)}
+      />
+
+      <FacilityQrScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        onFacilityDetected={(facility) => applyLinkedFacility(facility)}
+        onToast={onToast}
       />
     </div>
   );

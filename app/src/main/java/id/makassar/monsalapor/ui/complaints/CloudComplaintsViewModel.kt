@@ -5,16 +5,16 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import id.makassar.monsalapor.R
 import id.makassar.monsalapor.data.CloudComplaint
 import id.makassar.monsalapor.data.ComplaintReceipt
 import id.makassar.monsalapor.data.ComplaintStatusCounts
 import id.makassar.monsalapor.data.ComplaintStatusFilter
 import id.makassar.monsalapor.data.ComplaintSubmission
 import id.makassar.monsalapor.data.MonsaFirestoreRepository
+import id.makassar.monsalapor.data.SchoolRole
 import id.makassar.monsalapor.data.UiState
+import id.makassar.monsalapor.firebase.MonsaFirestoreProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -31,44 +32,26 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudComplaintsViewModel(
     private val repository: MonsaFirestoreRepository,
-    private val currentUserId: String,
+    val currentUserId: String,
 ) : ViewModel() {
 
     private val _selectedStatusFilter = MutableStateFlow(ComplaintStatusFilter.ALL)
     val selectedStatusFilter: StateFlow<ComplaintStatusFilter> = _selectedStatusFilter.asStateFlow()
 
-    val complaintsState: StateFlow<UiState<List<CloudComplaint>>> =
-        _selectedStatusFilter
-            .flatMapLatest { filter ->
-                repository.observeComplaints(currentUserId, filter)
-                    .map<List<CloudComplaint>, UiState<List<CloudComplaint>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val rootError = firestoreError ?: error
-                        Log.w(TAG, "Gagal memantau pengaduan cloud ($filter)", rootError)
-                        emit(UiState.Error(rootError.message ?: "Gagal memuat pengaduan cloud."))
-                    }
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-                initialValue = UiState.Loading,
-            )
+    private val _searchQuery = MutableStateFlow(ComplaintSearchQuery())
+    val searchQuery: StateFlow<ComplaintSearchQuery> = _searchQuery.asStateFlow()
 
-    val isSchoolAdmin: StateFlow<Boolean> = repository.observeIsSchoolAdmin(currentUserId)
+    val userRole: StateFlow<SchoolRole> = repository.observeCurrentUserRole(currentUserId)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = false,
+            initialValue = SchoolRole.PELAPOR,
         )
 
-    private val _dashboardSchoolWide = MutableStateFlow(true)
-    val dashboardSchoolWide: StateFlow<Boolean> = _dashboardSchoolWide.asStateFlow()
+    private val _schoolWideScope = MutableStateFlow(true)
+    val schoolWideScope: StateFlow<Boolean> = _schoolWideScope.asStateFlow()
 
-    private val allComplaintsState: StateFlow<UiState<List<CloudComplaint>>> =
+    private val allPersonalComplaintsState: StateFlow<UiState<List<CloudComplaint>>> =
         repository.observeComplaints(currentUserId, ComplaintStatusFilter.ALL)
             .map<List<CloudComplaint>, UiState<List<CloudComplaint>>> { UiState.Success(it) }
             .catch { error ->
@@ -77,8 +60,8 @@ class CloudComplaintsViewModel(
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
-                Log.w(TAG, "Gagal memantau seluruh pengaduan untuk analitik", rootError)
-                emit(UiState.Error(rootError.message ?: "Gagal memuat data analitik pengaduan."))
+                Log.w(TAG, "Gagal memantau pengaduan pribadi", rootError)
+                emit(UiState.Error(rootError.message ?: "Gagal memuat pengaduan cloud."))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -86,31 +69,26 @@ class CloudComplaintsViewModel(
                 initialValue = UiState.Loading,
             )
 
-    val dashboardAnalytics: StateFlow<UiState<ComplaintDashboardAnalytics>> =
-        combine(isSchoolAdmin, _dashboardSchoolWide) { admin, schoolWide -> admin && schoolWide }
+    private val activeComplaintsSource: StateFlow<UiState<List<CloudComplaint>>> =
+        combine(userRole, _schoolWideScope) { role, schoolWide -> role.isStaff && schoolWide }
             .flatMapLatest { useSchoolWide ->
                 if (useSchoolWide) {
                     repository.observeAllSchoolComplaints()
-                        .map<List<CloudComplaint>, UiState<ComplaintDashboardAnalytics>> {
-                            UiState.Success(computeDashboardAnalytics(it))
-                        }
+                        .map<List<CloudComplaint>, UiState<List<CloudComplaint>>> { UiState.Success(it) }
                         .catch { error ->
                             val firestoreError = generateSequence(error) { it.cause }
                                 .filterIsInstance<FirebaseFirestoreException>()
                                 .firstOrNull()
                             if (firestoreError == null && error is CancellationException) throw error
-                            Log.w(TAG, "Fallback ke analitik pribadi karena akses collectionGroup dibatasi", firestoreError ?: error)
-                            val fallback = (allComplaintsState.value as? UiState.Success)?.data.orEmpty()
-                            emit(UiState.Success(computeDashboardAnalytics(fallback)))
+                            Log.w(
+                                TAG,
+                                "Fallback ke aduan pribadi karena akses sekolah dibatasi",
+                                firestoreError ?: error,
+                            )
+                            emitAll(allPersonalComplaintsState)
                         }
                 } else {
-                    allComplaintsState.map { state ->
-                        when (state) {
-                            is UiState.Loading -> UiState.Loading
-                            is UiState.Error -> UiState.Error(state.message)
-                            is UiState.Success -> UiState.Success(computeDashboardAnalytics(state.data))
-                        }
-                    }
+                    allPersonalComplaintsState
                 }
             }
             .stateIn(
@@ -119,12 +97,102 @@ class CloudComplaintsViewModel(
                 initialValue = UiState.Loading,
             )
 
-    fun setDashboardSchoolWide(schoolWide: Boolean) {
-        _dashboardSchoolWide.value = schoolWide
+    val complaintsState: StateFlow<UiState<List<CloudComplaint>>> =
+        combine(activeComplaintsSource, _selectedStatusFilter, _searchQuery) { sourceState, filter, query ->
+            when (sourceState) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> UiState.Error(sourceState.message)
+                is UiState.Success -> {
+                    val statusFiltered = when (filter) {
+                        ComplaintStatusFilter.ALL -> sourceState.data
+                        ComplaintStatusFilter.WAITING ->
+                            sourceState.data.filter { it.status == MonsaFirestoreRepository.STATUS_WAITING }
+                        ComplaintStatusFilter.IN_PROGRESS ->
+                            sourceState.data.filter { it.status in MonsaFirestoreRepository.IN_PROGRESS_STATUSES }
+                        ComplaintStatusFilter.COMPLETED ->
+                            sourceState.data.filter { it.status == MonsaFirestoreRepository.STATUS_COMPLETED }
+                    }
+                    val searched = if (query.isActive) {
+                        statusFiltered.filter { matchesComplaintSearch(it, query) }
+                    } else {
+                        statusFiltered
+                    }
+                    UiState.Success(searched)
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UiState.Loading,
+        )
+
+    val searchMatchedComplaints: StateFlow<List<CloudComplaint>> =
+        combine(activeComplaintsSource, _searchQuery) { sourceState, query ->
+            val all = (sourceState as? UiState.Success)?.data.orEmpty()
+            if (!query.isActive) {
+                all
+            } else {
+                all.filter { matchesComplaintSearch(it, query) }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList(),
+        )
+
+    val dashboardAnalytics: StateFlow<UiState<ComplaintDashboardAnalytics>> =
+        activeComplaintsSource
+            .map { state ->
+                when (state) {
+                    is UiState.Loading -> UiState.Loading
+                    is UiState.Error -> UiState.Error(state.message)
+                    is UiState.Success -> UiState.Success(computeDashboardAnalytics(state.data))
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading,
+            )
+
+    val allActiveComplaints: StateFlow<List<CloudComplaint>> =
+        activeComplaintsSource
+            .map { state -> (state as? UiState.Success)?.data.orEmpty() }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList(),
+            )
+
+    val pendingOfflineCount: StateFlow<Int> =
+        allActiveComplaints
+            .map { list -> list.count { it.hasPendingWrites } }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = 0,
+            )
+
+    private var lastObservedPendingCount: Int = 0
+
+    init {
+        viewModelScope.launch {
+            pendingOfflineCount.collect { count ->
+                if (lastObservedPendingCount > 0 && count == 0) {
+                    _feedbackMessage.value =
+                        "$lastObservedPendingCount pengaduan dari antrean offline Firestore berhasil disinkronkan ke Cloud."
+                }
+                lastObservedPendingCount = count
+            }
+        }
+    }
+
+    fun setSchoolWideScope(schoolWide: Boolean) {
+        _schoolWideScope.value = schoolWide
     }
 
     val statusCounts: StateFlow<ComplaintStatusCounts> =
-        allComplaintsState
+        activeComplaintsSource
             .map { state ->
                 val all = (state as? UiState.Success)?.data.orEmpty()
                 var waiting = 0
@@ -166,6 +234,14 @@ class CloudComplaintsViewModel(
         _selectedStatusFilter.value = filter
     }
 
+    fun updateSearchQuery(query: ComplaintSearchQuery) {
+        _searchQuery.value = query
+    }
+
+    fun clearSearchQuery() {
+        _searchQuery.value = ComplaintSearchQuery()
+    }
+
     fun submitComplaint(
         submission: ComplaintSubmission,
         onSuccess: (ComplaintReceipt) -> Unit = {},
@@ -182,8 +258,11 @@ class CloudComplaintsViewModel(
             result.fold(
                 onSuccess = { receipt ->
                     _lastReceipt.value = receipt
-                    _feedbackMessage.value =
+                    _feedbackMessage.value = if (receipt.queuedOffline) {
+                        "Tiket ${receipt.ticketCode} disimpan offline di perangkat dan otomatis terkirim saat koneksi kembali."
+                    } else {
                         "Tiket ${receipt.ticketCode} tersimpan di Cloud Firestore (${receipt.routedTo})."
+                    }
                     onSuccess(receipt)
                 },
                 onFailure = { error ->
@@ -203,10 +282,11 @@ class CloudComplaintsViewModel(
         _submitError.value = null
     }
 
-    fun markInProgress(complaintId: String) {
+    fun markInProgress(ownerUserId: String, complaintId: String) {
         viewModelScope.launch {
+            val targetOwnerId = ownerUserId.ifBlank { currentUserId }
             val result = repository.updateComplaintStatus(
-                userId = currentUserId,
+                ownerUserId = targetOwnerId,
                 complaintId = complaintId,
                 newStatus = MonsaFirestoreRepository.STATUS_IN_PROGRESS,
             )
@@ -221,12 +301,44 @@ class CloudComplaintsViewModel(
         }
     }
 
-    fun markDone(complaintId: String) {
+    fun markDone(ownerUserId: String, complaintId: String) {
         viewModelScope.launch {
-            val result = repository.markComplaintDone(currentUserId, complaintId)
+            val targetOwnerId = ownerUserId.ifBlank { currentUserId }
+            val result = repository.markComplaintDone(targetOwnerId, complaintId)
             result.fold(
                 onSuccess = { _feedbackMessage.value = "Status pengaduan diperbarui menjadi Selesai." },
                 onFailure = { e -> _feedbackMessage.value = e.localizedMessage ?: "Gagal memperbarui status." },
+            )
+        }
+    }
+
+    fun submitStaffFollowUp(
+        complaint: CloudComplaint,
+        newStatus: String,
+        staffResponse: String,
+        responderName: String,
+    ) {
+        viewModelScope.launch {
+            val targetOwnerId = complaint.userId.ifBlank { currentUserId }
+            val result = repository.submitStaffFollowUp(
+                ownerUserId = targetOwnerId,
+                complaintId = complaint.id,
+                newStatus = newStatus,
+                staffResponse = staffResponse,
+                responderName = responderName,
+                responderRole = userRole.value.displayLabel,
+                ticketCode = complaint.ticketCode,
+                category = complaint.category,
+                previousStatus = complaint.status,
+            )
+            result.fold(
+                onSuccess = {
+                    _feedbackMessage.value =
+                        "Balasan & status ($newStatus) untuk ${complaint.ticketCode} berhasil dikirim ke pelapor."
+                },
+                onFailure = { e ->
+                    _feedbackMessage.value = e.localizedMessage ?: "Gagal mengirim balasan tindak lanjut."
+                },
             )
         }
     }
@@ -239,6 +351,10 @@ class CloudComplaintsViewModel(
                 onFailure = { e -> _feedbackMessage.value = e.localizedMessage ?: "Gagal menghapus pengaduan." },
             )
         }
+    }
+
+    fun postFeedback(message: String) {
+        _feedbackMessage.value = message
     }
 
     fun clearFeedback() {
@@ -254,9 +370,7 @@ class CloudComplaintsViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val appContext = context.applicationContext
-                    val db = FirebaseFirestore.getInstance(
-                        appContext.getString(R.string.firestore_database_id),
-                    )
+                    val db = MonsaFirestoreProvider.getDatabase(appContext)
                     return CloudComplaintsViewModel(
                         repository = MonsaFirestoreRepository(db),
                         currentUserId = currentUserId,

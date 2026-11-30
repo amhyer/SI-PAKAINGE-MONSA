@@ -28,49 +28,159 @@ import {
   Contrast,
   Languages,
   AlertTriangle,
+  BookOpen,
+  HelpCircle,
+  LogIn,
+  ShieldCheck,
+  Database,
+  FileDown,
+  Printer,
+  QrCode,
 } from 'lucide-react';
 import {
   apiFetch,
-  getOfflineQueue,
   getToken,
   isLocalDataMode,
   loadBootstrapCache,
-  removeOfflineQueueIds,
   saveBootstrapCache,
   setToken,
 } from './api';
+import {
+  buildAppUserFromNativeSession,
+  deleteUserFcmTokenFirestore,
+  getPostLoginRoute,
+  getRoleMetadata,
+  isGoogleAuthenticatedUser,
+  isNativeAndroidPortal,
+  isStaffRole,
+  markUserNotificationsReadFirestore,
+  normalizeRoleFromFirestore,
+  observeFirebaseSession,
+  saveUserFcmTokenFirestore,
+  signOutFirebaseSession,
+  subscribeAllSchoolComplaintsFirestore,
+  subscribeUserComplaintsFirestore,
+  subscribeUserStatusNotificationsFirestore,
+  waitForFirestorePendingWrites,
+} from './firebase';
 import { CLIENT_APP_INFO, RENTAN_ETHICS_7, RENTAN_FACILITIES, SP4N_LAPOR_URL } from './constants';
+import Login from './components/Login';
+import DashboardGuru from './components/DashboardGuru';
 import ComplaintFormTab from './components/ComplaintFormTab';
 import ComplaintTrackTab from './components/ComplaintTrackTab';
 import AccountSchoolTab from './components/AccountSchoolTab';
 import StaffResultsTab from './components/StaffResultsTab';
 import ServiceStandardsCard from './components/ServiceStandardsCard';
 import PublicFkpBoard from './components/PublicFkpBoard';
+import SchoolActivityGallery from './components/SchoolActivityGallery';
+import SchoolLocationMapCard from './components/SchoolLocationMapCard';
+import ComplaintStatsCharts from './components/ComplaintStatsCharts';
+import { RealtimeStatusNotificationToast } from './components/FcmStatusCard';
+import HelpGuidePage from './components/HelpGuidePage';
 import AppSpecsModal from './components/AppSpecsModal';
 import ChatbotDrawer from './components/ChatbotDrawer';
+import FacilityQrScannerModal from './components/FacilityQrScannerModal';
 import { ToastBanner } from './components/ConfirmModal';
+import { parseFacilityQrPayload } from './utils/facilityQr';
+import {
+  buildStatusUpdateNotificationPayload,
+  cleanupFcmOnSignOut,
+  displayBrowserStatusNotification,
+  getNotificationPermissionState,
+  initializeFrontendFcm,
+  parseIncomingFcmPayload,
+  subscribeForegroundFcmMessages,
+} from './utils/fcmMessaging';
+import {
+  downloadComplaintStatusSummaryPdf,
+  printComplaintStatusSummaryPdf,
+} from './utils/complaintStatusSummaryPdf';
 import { tLabel } from './utils/i18n';
+import {
+  clearOfflineUserData,
+  formatOfflineCacheTime,
+  loadOfflineComplaints,
+  loadOfflineNotifications,
+  loadOfflineUserSession,
+  saveOfflineComplaints,
+  saveOfflineNotifications,
+  saveOfflineUserSession,
+} from './utils/offlineStorage';
+import {
+  ADMIN_SESSION_TIMEOUT_MS,
+  ADMIN_SESSION_TIMEOUT_NOTICE,
+  ADMIN_SESSION_WARNING_MS,
+  computeSessionRemainingMs,
+  formatRemainingCountdown,
+  isAdminDashboardSession,
+} from './utils/adminSessionTimeout';
+import {
+  deletePendingComplaint,
+  listPendingComplaints,
+  migrateLegacyLocalStorageQueue,
+  syncPendingComplaintsFromIndexedDb,
+} from './utils/indexedDbComplaints';
 import logoMonsa from './assets/logo-monsa.png';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('beranda');
+  const [activeTab, setActiveTab] = useState(() => {
+    const nativeUser =
+      typeof window !== 'undefined'
+        ? buildAppUserFromNativeSession(window.__MONSA_NATIVE_USER__)
+        : null;
+    if (nativeUser && isStaffRole(nativeUser.role)) {
+      return getPostLoginRoute(nativeUser.role).tab;
+    }
+    return 'beranda';
+  });
   const [school, setSchool] = useState(null);
   const [demoAccounts, setDemoAccounts] = useState([]);
   const [stats, setStats] = useState({ total: 0, processing: 0, done: 0, tenants_count: 1 });
   const [publicRecap, setPublicRecap] = useState(null);
-  const [user, setUser] = useState(null);
-  const [complaints, setComplaints] = useState([]);
-  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [user, setUser] = useState(() => {
+    const nativeUser =
+      typeof window !== 'undefined'
+        ? buildAppUserFromNativeSession(window.__MONSA_NATIVE_USER__)
+        : null;
+    if (nativeUser) {
+      if (nativeUser.api_token) {
+        setToken(nativeUser.api_token);
+      }
+      return nativeUser;
+    }
+    return loadOfflineUserSession()?.user || null;
+  });
+  const [complaints, setComplaints] = useState(() => {
+    const nativeUser =
+      typeof window !== 'undefined'
+        ? buildAppUserFromNativeSession(window.__MONSA_NATIVE_USER__)
+        : null;
+    const cachedUser = nativeUser || loadOfflineUserSession()?.user;
+    return cachedUser ? loadOfflineComplaints(cachedUser.id || cachedUser.email || 'user').items : [];
+  });
+  const [unreadNotifCount, setUnreadNotifCount] = useState(() => loadOfflineNotifications().unreadCount);
+  const [offlineHistoryCachedAt, setOfflineHistoryCachedAt] = useState(() => {
+    const nativeUser =
+      typeof window !== 'undefined'
+        ? buildAppUserFromNativeSession(window.__MONSA_NATIVE_USER__)
+        : null;
+    const cachedUser = nativeUser || loadOfflineUserSession()?.user;
+    return cachedUser ? loadOfflineComplaints(cachedUser.id || cachedUser.email || 'user').cachedAt : '';
+  });
   const [chatOpen, setChatOpen] = useState(false);
   const [showRentanDetail, setShowRentanDetail] = useState(false);
   const [trackPresetFilter, setTrackPresetFilter] = useState('Semua');
   const [trackSubTab, setTrackSubTab] = useState('');
   const [formPresetCategory, setFormPresetCategory] = useState('');
   const [formPresetRentan, setFormPresetRentan] = useState(false);
+  const [formPresetFacility, setFormPresetFacility] = useState(null);
+  const [homeQrScannerOpen, setHomeQrScannerOpen] = useState(false);
   const [zoomPrincipalPhoto, setZoomPrincipalPhoto] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [offlineCount, setOfflineCount] = useState(getOfflineQueue().length);
+  const [pendingOfflineItems, setPendingOfflineItems] = useState([]);
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [syncMsg, setSyncMsg] = useState('');
+  const offlineCount = pendingOfflineItems.length;
   const [toast, setToast] = useState(null);
   const [serverAppInfo, setServerAppInfo] = useState(null);
   const [specsOpen, setSpecsOpen] = useState(false);
@@ -101,18 +211,188 @@ export default function App() {
     }
   });
   const [presetGuestLink, setPresetGuestLink] = useState(null);
+  const [firestoreComplaints, setFirestoreComplaints] = useState(
+    () => loadOfflineComplaints('firestore_school').items
+  );
+  const [firestoreUserComplaints, setFirestoreUserComplaints] = useState([]);
+  const [firestoreLoading, setFirestoreLoading] = useState(false);
+  const [schoolComplaintsLoading, setSchoolComplaintsLoading] = useState(false);
+  const prevFirestorePendingCountRef = useRef(0);
+  const [showLegacyAccountSetup, setShowLegacyAccountSetup] = useState(false);
+  const [sessionTimeoutNotice, setSessionTimeoutNotice] = useState('');
+  const [adminWarningRemainingMs, setAdminWarningRemainingMs] = useState(null);
+  const [fcmState, setFcmState] = useState(() => ({
+    status: getNotificationPermissionState() === 'denied' ? 'permission_denied' : 'idle',
+    permission: getNotificationPermissionState(),
+    token: '',
+    vapidConfigured: false,
+    message:
+      'Aktifkan notifikasi FCM agar pembaruan status pengaduan dari admin langsung muncul secara real-time.',
+  }));
+  const [enablingFcm, setEnablingFcm] = useState(false);
+  const [liveFcmNotification, setLiveFcmNotification] = useState(null);
+  const [firestoreNotifLogs, setFirestoreNotifLogs] = useState([]);
+  const seenFirestoreNotifIdsRef = useRef(new Set());
+  const firestoreNotifBootstrappedRef = useRef(false);
   const swRegRef = useRef(null);
   const userRef = useRef(null);
+  const adminLastActivityRef = useRef(Date.now());
+  const adminTimeoutHandlerRef = useRef(null);
   userRef.current = user;
-  const isStaff = Boolean(user && ['tppk_piket', 'admin_sekolah'].includes(user.role) && user.verification_status === 'verified');
+  const resolvedRole = normalizeRoleFromFirestore(
+    user?.role || user?.normalized_role,
+    user?.email || user?.phone_or_email
+  );
+  const roleMeta = getRoleMetadata(resolvedRole);
+  const isGoogleUser = isGoogleAuthenticatedUser(user);
+  const isNativeShell = isNativeAndroidPortal();
+  const isDemoDisabled = Boolean(typeof window !== 'undefined' && window.__MONSA_ENV__?.disableDemo);
+  const isStaff = Boolean(
+    user &&
+    isStaffRole(resolvedRole) &&
+    (user.verification_status !== 'pending' && user.verification_status !== 'rejected' || isGoogleUser)
+  );
+  const isAdminSession = isAdminDashboardSession(user, resolvedRole);
+  const isFirebaseStaff = Boolean(isStaff && user?.auth_provider === 'firebase_google');
+  const isFirebaseUser = Boolean(user?.uid && user?.auth_provider === 'firebase_google');
+  const activeFirestoreList = isFirebaseStaff ? firestoreComplaints : firestoreUserComplaints;
+  const firestorePendingWrites = activeFirestoreList.filter((item) => item?.has_pending_writes);
+  const totalQueuedOfflineCount = offlineCount + firestorePendingWrites.length;
+  const trackComplaints = (() => {
+    if (!isFirebaseUser) return complaints;
+    const merged = new Map();
+    for (const item of firestoreUserComplaints) {
+      merged.set(String(item.id || item.ticket_code), item);
+    }
+    for (const item of complaints) {
+      const key = String(item.id || item.ticket_code);
+      if (!merged.has(key)) {
+        merged.set(key, item);
+      }
+    }
+    return Array.from(merged.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  })();
   const navItems = [
     { id: 'beranda', label: tLabel(lang, 'navHome'), icon: Home },
     isStaff
-      ? { id: 'lapor', label: tLabel(lang, 'navStaffResults'), icon: BarChart3 }
+      ? { id: 'dashboard-staf', label: 'Dashboard', icon: ClipboardList }
       : { id: 'lapor', label: tLabel(lang, 'navReport'), icon: FilePlus2 },
-    { id: 'pantau', label: isStaff ? tLabel(lang, 'navStaffManage') : tLabel(lang, 'navTrack'), icon: ClipboardList },
-    { id: 'akun', label: tLabel(lang, 'navAccount'), icon: UserCircle2 },
+    isStaff
+      ? { id: 'lapor', label: tLabel(lang, 'navStaffResults'), icon: BarChart3 }
+      : { id: 'pantau', label: tLabel(lang, 'navTrack'), icon: ClipboardList },
+    { id: 'akun', label: user ? tLabel(lang, 'navAccount') : 'Masuk', icon: user ? UserCircle2 : LogIn },
   ];
+
+  function syncHashRoute(hash) {
+    if (typeof window !== 'undefined' && hash && window.location.hash !== hash) {
+      try {
+        window.history.replaceState(null, '', hash);
+      } catch {
+        window.location.hash = hash;
+      }
+    }
+  }
+
+  function openHelpGuidePage() {
+    syncHashRoute('#/bantuan-panduan');
+    setActiveTab('bantuan');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function openStaffComplaintForm() {
+    syncHashRoute('#/buat-pengaduan');
+    setActiveTab('buat-aduan');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function handleRoleRoutedLogin({ user: nextUser, role, route }) {
+    const resolvedNextRole = normalizeRoleFromFirestore(
+      role || nextUser?.role || nextUser?.normalized_role,
+      nextUser?.email || nextUser?.phone_or_email
+    );
+    const targetRoute = route || getPostLoginRoute(resolvedNextRole);
+    const normalizedUser = nextUser
+      ? {
+          ...nextUser,
+          role: resolvedNextRole,
+          role_label: nextUser.role_label || targetRoute.label,
+          verification_status: nextUser.verification_status || 'verified',
+        }
+      : null;
+    setUser(normalizedUser);
+    saveOfflineUserSession(normalizedUser);
+    setSessionTimeoutNotice('');
+    setAdminWarningRemainingMs(null);
+    adminLastActivityRef.current = Date.now();
+    setShowLegacyAccountSetup(false);
+    syncHashRoute(targetRoute.hash);
+    setActiveTab(targetRoute.tab);
+    if (normalizedUser && !isGoogleAuthenticatedUser(normalizedUser)) {
+      loadSessionAndComplaints(normalizedUser);
+    }
+  }
+
+  function handleExtendAdminSession() {
+    adminLastActivityRef.current = Date.now();
+    setAdminWarningRemainingMs(null);
+    showToast('Sesi Dashboard Admin diperpanjang 15 menit lagi.');
+  }
+
+  async function handleGlobalSignOut(options = {}) {
+    const timedOut = Boolean(options?.timedOut);
+    const activeUser = userRef.current;
+    const wasAndroidNative =
+      activeUser?.auth_provider === 'android_google' ||
+      activeUser?.auth_provider === 'android_school_account' ||
+      isNativeShell;
+    if (activeUser?.uid) {
+      await cleanupFcmOnSignOut({
+        userId: activeUser.uid,
+        onDeleteToken: deleteUserFcmTokenFirestore,
+      }).catch(() => {});
+    }
+    if (activeUser?.auth_provider === 'firebase_google') {
+      await signOutFirebaseSession().catch(() => {});
+    }
+    setToken('');
+    clearOfflineUserData();
+    setUser(null);
+    setComplaints([]);
+    setFirestoreComplaints([]);
+    setFirestoreUserComplaints([]);
+    setFirestoreNotifLogs([]);
+    setLiveFcmNotification(null);
+    seenFirestoreNotifIdsRef.current = new Set();
+    firestoreNotifBootstrappedRef.current = false;
+    setUnreadNotifCount(0);
+    setOfflineHistoryCachedAt('');
+    setAdminWarningRemainingMs(null);
+    setSessionTimeoutNotice(timedOut ? ADMIN_SESSION_TIMEOUT_NOTICE : '');
+    if (
+      wasAndroidNative &&
+      typeof window !== 'undefined' &&
+      window.MonsaAndroid &&
+      typeof window.MonsaAndroid.requestSignOut === 'function'
+    ) {
+      window.MonsaAndroid.requestSignOut();
+      return;
+    }
+    syncHashRoute('#/login');
+    setActiveTab('login');
+    if (timedOut) {
+      showToast('Sesi Admin berakhir otomatis setelah 15 menit tidak aktif.', 'error');
+    } else {
+      showToast('Anda telah keluar dari akun & cache data pribadi telah dibersihkan.');
+    }
+  }
+
+  adminTimeoutHandlerRef.current = () => handleGlobalSignOut({ timedOut: true });
 
   function showToast(text, type = 'success') {
     setToast({ text, type, id: Date.now() });
@@ -147,60 +427,138 @@ export default function App() {
         const me = await apiFetch('/api/auth/me');
         activeUser = me.user;
         setUser(activeUser);
+        saveOfflineUserSession(activeUser);
       } catch (err) {
         if (err?.status === 401 || err?.status === 403) {
           setToken('');
+          clearOfflineUserData();
+          setUser(null);
+        } else {
+          // Offline / jaringan terputus: pertahankan sesi cache lokal agar riwayat tetap terbaca
+          const cachedSession = loadOfflineUserSession();
+          if (cachedSession?.user) {
+            activeUser = cachedSession.user;
+            setUser(activeUser);
+          }
         }
-        setUser(null);
       }
     }
     if (activeUser) {
+      const scopeKey = activeUser.id || activeUser.email || 'user';
+      setSchoolComplaintsLoading(true);
       try {
         const res = await apiFetch('/api/complaints');
-        setComplaints(res.items || []);
+        const nextItems = res.items || [];
+        setComplaints(nextItems);
+        const saved = saveOfflineComplaints(nextItems, scopeKey);
+        setOfflineHistoryCachedAt(saved.cachedAt);
       } catch {
-        setComplaints([]);
+        const cached = loadOfflineComplaints(scopeKey);
+        if (cached.items.length > 0) {
+          setComplaints(cached.items);
+          setOfflineHistoryCachedAt(cached.cachedAt);
+        }
+      } finally {
+        setSchoolComplaintsLoading(false);
       }
       try {
         const nRes = await apiFetch('/api/notifications');
-        setUnreadNotifCount(Number(nRes.unread_count || 0));
+        const unread = Number(nRes.unread_count || 0);
+        setUnreadNotifCount(unread);
+        saveOfflineNotifications(nRes.items || [], unread);
       } catch {
-        setUnreadNotifCount(0);
+        const cachedNotifs = loadOfflineNotifications();
+        setUnreadNotifCount(cachedNotifs.unreadCount);
       }
-    } else {
+    } else if (!userRef.current) {
       setComplaints([]);
       setUnreadNotifCount(0);
     }
   }
 
+  async function refreshPendingOfflineQueue() {
+    try {
+      const items = await listPendingComplaints();
+      setPendingOfflineItems(items);
+      return items;
+    } catch {
+      return [];
+    }
+  }
+
+  async function handleDeletePendingOffline(localId) {
+    try {
+      await deletePendingComplaint(localId);
+      await refreshPendingOfflineQueue();
+      showToast('Laporan dihapus dari antrean lokal IndexedDB.');
+    } catch {
+      showToast('Gagal menghapus item dari IndexedDB.', 'error');
+    }
+  }
+
   async function syncOfflineReports() {
     const activeUser = userRef.current;
-    const queue = getOfflineQueue();
-    if (!queue.length || !activeUser) return;
-    const syncedIds = [];
-    for (const item of queue) {
-      try {
-        await apiFetch('/api/complaints', {
-          method: 'POST',
-          body: JSON.stringify({ ...item, is_offline_synced: true }),
-        });
-        syncedIds.push(item.local_id);
-      } catch (err) {
-        // Skip permanently invalid items (>400 <500 except 401/403/429) or stop on network/server failure
-        if (err?.status && err.status >= 400 && err.status < 500 && ![401, 403, 429].includes(err.status)) {
-          syncedIds.push(item.local_id);
-          continue;
+    const queuedBefore = await refreshPendingOfflineQueue();
+    if (!queuedBefore.length) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    setIsSyncingOffline(true);
+    try {
+      const result = await syncPendingComplaintsFromIndexedDb({
+        isAuthenticated: Boolean(activeUser),
+        onProgress: () => {
+          refreshPendingOfflineQueue();
+        },
+        onGuestReceipt: (record, res) => {
+          try {
+            const code = res?.guest_ticket_code || res?.item?.ticket_code;
+            const pin = res?.guest_pin;
+            if (!code || !pin) return;
+            const prev = JSON.parse(localStorage.getItem('monsa_guest_tickets') || '[]');
+            const next = [
+              {
+                ticket_code: code,
+                pin,
+                category: res?.item?.category || record?.payload?.category || 'Pengaduan Sekolah',
+                saved_at: new Date().toLocaleDateString('id-ID'),
+              },
+              ...prev.filter((x) => x.ticket_code !== code),
+            ].slice(0, 10);
+            localStorage.setItem('monsa_guest_tickets', JSON.stringify(next));
+          } catch {
+            // ignore storage quota
+          }
+        },
+        submitter: async (record) => {
+          const endpoint =
+            record.mode === 'guest' ? '/api/complaints/guest' : record.endpoint || '/api/complaints';
+          return apiFetch(endpoint, {
+            method: 'POST',
+            body: JSON.stringify({
+              ...(record.payload || {}),
+              is_offline_synced: true,
+              offline_local_id: record.local_id,
+              offline_queued_at: record.queued_at,
+            }),
+          });
+        },
+      });
+
+      setPendingOfflineItems(result.remainingItems);
+
+      if (result.syncedItems.length > 0) {
+        const syncedCount = result.syncedItems.length;
+        setSyncMsg(
+          `${syncedCount} laporan lokal dari IndexedDB berhasil disinkronkan otomatis ke server sekolah.`
+        );
+        showToast(`${syncedCount} laporan offline berhasil disinkronkan!`);
+        loadBootstrap();
+        if (activeUser) {
+          loadSessionAndComplaints(activeUser);
         }
-        break;
       }
-    }
-    if (syncedIds.length > 0) {
-      const remaining = removeOfflineQueueIds(syncedIds);
-      setOfflineCount(remaining.length);
-      setSyncMsg(`${syncedIds.length} laporan offline berhasil disinkronkan ke server sekolah.`);
-      showToast(`${syncedIds.length} laporan offline berhasil disinkronkan!`);
-      loadBootstrap();
-      loadSessionAndComplaints(activeUser);
+    } finally {
+      setIsSyncingOffline(false);
     }
   }
 
@@ -238,16 +596,33 @@ export default function App() {
 
   useEffect(() => {
     loadBootstrap();
-    loadSessionAndComplaints(null);
+    if (typeof window === 'undefined' || !window.__MONSA_NATIVE_USER__) {
+      loadSessionAndComplaints(null);
+    }
+    migrateLegacyLocalStorageQueue()
+      .then(() => refreshPendingOfflineQueue())
+      .then((items) => {
+        if (items.length > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+          syncOfflineReports();
+        }
+      })
+      .catch(() => {});
     checkForAppUpdates(false);
 
     if (typeof window !== 'undefined' && window.location.search) {
       const sp = new URLSearchParams(window.location.search);
       const tCode = (sp.get('tiket') || '').trim().toUpperCase();
       const tPin = (sp.get('pin') || '').trim();
+      const facParam = (sp.get('fasilitas') || sp.get('facility') || sp.get('fac') || '').trim();
       if (tCode && tPin) {
         setPresetGuestLink({ ticket_code: tCode, pin: tPin });
         setActiveTab('pantau');
+      } else if (facParam) {
+        const parsed = parseFacilityQrPayload(window.location.href);
+        if (parsed.ok && parsed.facility) {
+          setFormPresetFacility(parsed.facility);
+          setActiveTab(isStaffRole(userRef.current?.role) ? 'buat-aduan' : 'lapor');
+        }
       }
     }
 
@@ -271,24 +646,392 @@ export default function App() {
         .catch(() => {});
     }
 
+    const applyHashRoute = () => {
+      if (typeof window === 'undefined') return;
+      const hash = window.location.hash.toLowerCase();
+      if (hash === '#/login') {
+        if (userRef.current) {
+          const target = getPostLoginRoute(userRef.current.role);
+          syncHashRoute(target.hash);
+          setActiveTab(target.tab);
+        } else {
+          setActiveTab('login');
+        }
+      } else if (
+        hash === '#/dashboard-kepsek' ||
+        hash === '#/dashboard-guru' ||
+        hash === '#/dashboard-admin'
+      ) {
+        setActiveTab('dashboard-staf');
+      } else if (hash === '#/bantuan-panduan' || hash === '#/bantuan') {
+        setActiveTab('bantuan');
+      } else if (hash === '#/buat-pengaduan') {
+        setActiveTab('buat-aduan');
+      } else if (hash === '#/beranda-pelapor') {
+        setActiveTab('beranda');
+      }
+    };
+    applyHashRoute();
+    window.addEventListener('hashchange', applyHashRoute);
+
+    const applyNativeSession = (rawSession) => {
+      const mapped = buildAppUserFromNativeSession(rawSession);
+      if (mapped) {
+        if (mapped.api_token) {
+          setToken(mapped.api_token);
+        }
+        setUser(mapped);
+        saveOfflineUserSession(mapped);
+        setShowLegacyAccountSetup(false);
+        const targetRoute = getPostLoginRoute(mapped.role);
+        if (targetRoute.isStaff) {
+          setActiveTab((prev) => (prev === 'login' || prev === 'beranda' ? targetRoute.tab : prev));
+          syncHashRoute(targetRoute.hash);
+        } else {
+          setActiveTab((prev) => (prev === 'login' ? 'beranda' : prev));
+          if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#/login') {
+            syncHashRoute(targetRoute.hash);
+          }
+        }
+        if (mapped.auth_provider === 'android_school_account' || mapped.api_token) {
+          loadSessionAndComplaints(mapped);
+        }
+      } else if (
+        userRef.current?.auth_provider === 'android_google' ||
+        userRef.current?.auth_provider === 'android_school_account'
+      ) {
+        setToken('');
+        setUser(null);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.__monsaSyncNativeUser = applyNativeSession;
+      if (window.__MONSA_NATIVE_USER__) {
+        applyNativeSession(window.__MONSA_NATIVE_USER__);
+      }
+    }
+    const onNativeUserEvent = (ev) => applyNativeSession(ev?.detail ?? null);
+    window.addEventListener('monsa-native-user-changed', onNativeUserEvent);
+
+    const onSwMessage = (event) => {
+      if (event?.data?.type === 'SYNC_OFFLINE_QUEUE') {
+        syncOfflineReports();
+      } else if (event?.data?.type === 'FCM_NOTIFICATION_CLICKED') {
+        setActiveTab('pantau');
+      }
+    };
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    const unsubFirebaseAuth = observeFirebaseSession((session) => {
+      if (session?.user) {
+        setUser(session.user);
+        saveOfflineUserSession(session.user);
+        const currentHash = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+        if (currentHash === '#/login' || session.route.isStaff) {
+          syncHashRoute(session.route.hash);
+          setActiveTab(session.route.tab);
+        }
+      } else if (userRef.current?.auth_provider === 'firebase_google' && navigator.onLine) {
+        setUser(null);
+        setFirestoreComplaints([]);
+      }
+    });
+
     const onUp = () => {
       setIsOnline(true);
+      loadBootstrap();
+      loadSessionAndComplaints(userRef.current);
       syncOfflineReports();
+      if (userRef.current?.auth_provider === 'firebase_google') {
+        waitForFirestorePendingWrites().catch(() => {});
+      }
     };
     const onDown = () => setIsOnline(false);
     window.addEventListener('online', onUp);
     window.addEventListener('offline', onDown);
     return () => {
+      unsubFirebaseAuth();
+      if (typeof window !== 'undefined' && window.__monsaSyncNativeUser === applyNativeSession) {
+        delete window.__monsaSyncNativeUser;
+      }
+      window.removeEventListener('monsa-native-user-changed', onNativeUserEvent);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+      window.removeEventListener('hashchange', applyHashRoute);
       window.removeEventListener('online', onUp);
       window.removeEventListener('offline', onDown);
     };
   }, []);
 
   useEffect(() => {
-    if (user && isOnline) {
+    if (!isFirebaseStaff) {
+      setFirestoreComplaints([]);
+      setFirestoreLoading(false);
+      return undefined;
+    }
+    const cachedSchool = loadOfflineComplaints('firestore_school');
+    if (cachedSchool.items.length > 0) {
+      setFirestoreComplaints(cachedSchool.items);
+      setOfflineHistoryCachedAt(cachedSchool.cachedAt);
+      setFirestoreLoading(false);
+    } else {
+      setFirestoreLoading(true);
+    }
+    const unsubscribe = subscribeAllSchoolComplaintsFirestore(
+      (items) => {
+        setFirestoreComplaints(items);
+        const saved = saveOfflineComplaints(items, 'firestore_school');
+        setOfflineHistoryCachedAt(saved.cachedAt);
+        setFirestoreLoading(false);
+      },
+      () => {
+        setFirestoreLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [isFirebaseStaff]);
+
+  useEffect(() => {
+    if (!isFirebaseUser || !user?.uid) {
+      setFirestoreUserComplaints([]);
+      return undefined;
+    }
+    const cacheKey = `firestore_user_${user.uid}`;
+    const cachedMine = loadOfflineComplaints(cacheKey);
+    if (cachedMine.items.length > 0) {
+      setFirestoreUserComplaints(cachedMine.items);
+      setOfflineHistoryCachedAt(cachedMine.cachedAt);
+    }
+    const unsubscribe = subscribeUserComplaintsFirestore(
+      user.uid,
+      (items) => {
+        setFirestoreUserComplaints(items);
+        const saved = saveOfflineComplaints(items, cacheKey);
+        setOfflineHistoryCachedAt(saved.cachedAt);
+      },
+      () => {
+        // Offline cache already served above
+      }
+    );
+    return () => unsubscribe();
+  }, [isFirebaseUser, user?.uid]);
+
+  useEffect(() => {
+    const prevCount = prevFirestorePendingCountRef.current;
+    const currentCount = firestorePendingWrites.length;
+    if (prevCount > 0 && currentCount === 0 && isOnline && isFirebaseUser) {
+      const msg = `${prevCount} pengaduan dari antrean offline Firestore berhasil disinkronkan otomatis ke Cloud!`;
+      setSyncMsg(msg);
+      showToast(msg);
+    }
+    prevFirestorePendingCountRef.current = currentCount;
+  }, [firestorePendingWrites.length, isOnline, isFirebaseUser]);
+
+  useEffect(() => {
+    if (isOnline) {
       syncOfflineReports();
     }
   }, [user, isOnline]);
+
+  async function handleEnableFcmNotifications() {
+    setEnablingFcm(true);
+    try {
+      const result = await initializeFrontendFcm({
+        user: userRef.current,
+        requestPermission: true,
+        onSaveToken: saveUserFcmTokenFirestore,
+      });
+      setFcmState(result);
+      showToast(
+        result.message,
+        result.status === 'permission_denied' || result.status === 'unsupported' ? 'error' : 'success'
+      );
+    } finally {
+      setEnablingFcm(false);
+    }
+  }
+
+  async function handleTestFcmNotification() {
+    const samplePayload = buildStatusUpdateNotificationPayload({
+      ticketCode: complaints[0]?.ticket_code || 'ADU-MONSA-001',
+      category: complaints[0]?.category || 'Layanan Pengaduan Sekolah',
+      previousStatus: 'Diterima',
+      newStatus: 'Diverifikasi Piket/TPPK',
+      responderRole: 'Admin Sekolah',
+      staffResponse: 'Simulasi uji notifikasi real-time FCM berhasil aktif pada perangkat Anda.',
+    });
+    const parsed = parseIncomingFcmPayload({ ...samplePayload, _source: 'fcm_test' });
+    if (parsed) {
+      setLiveFcmNotification(parsed);
+      await displayBrowserStatusNotification(parsed);
+      showToast('Notifikasi real-time FCM berhasil dikirim ke perangkat ini.');
+    }
+  }
+
+  // Initialize FCM quietly when permission is already granted & listen to foreground FCM pushes
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    initializeFrontendFcm({
+      user,
+      requestPermission: false,
+      onSaveToken: saveUserFcmTokenFirestore,
+    }).then((result) => {
+      if (active) setFcmState(result);
+    });
+
+    const unsubForeground = subscribeForegroundFcmMessages((incoming) => {
+      if (!active || !incoming) return;
+      if (
+        incoming.targetUserId &&
+        user.uid &&
+        incoming.targetUserId !== user.uid &&
+        !isStaff
+      ) {
+        return;
+      }
+      setLiveFcmNotification(incoming);
+      setUnreadNotifCount((prev) => prev + 1);
+      displayBrowserStatusNotification(incoming);
+      loadBootstrap();
+      loadSessionAndComplaints(userRef.current);
+    });
+
+    return () => {
+      active = false;
+      unsubForeground();
+    };
+  }, [user?.uid, user?.id, isStaff]);
+
+  // Real-time Firestore listener on /users/{uid}/notifications for instant admin status updates
+  useEffect(() => {
+    if (!user?.uid || user.auth_provider !== 'firebase_google') {
+      setFirestoreNotifLogs([]);
+      seenFirestoreNotifIdsRef.current = new Set();
+      firestoreNotifBootstrappedRef.current = false;
+      return undefined;
+    }
+
+    const unsubscribe = subscribeUserStatusNotificationsFirestore(
+      user.uid,
+      (items) => {
+        setFirestoreNotifLogs(items);
+        const unreadItems = items.filter((n) => !n.read);
+        if (unreadItems.length > 0) {
+          setUnreadNotifCount((prev) => Math.max(prev, unreadItems.length));
+        }
+
+        if (!firestoreNotifBootstrappedRef.current) {
+          items.forEach((item) => seenFirestoreNotifIdsRef.current.add(item.id));
+          firestoreNotifBootstrappedRef.current = true;
+          return;
+        }
+
+        const freshUnread = items.filter(
+          (item) => !item.read && !seenFirestoreNotifIdsRef.current.has(item.id)
+        );
+        items.forEach((item) => seenFirestoreNotifIdsRef.current.add(item.id));
+
+        if (freshUnread.length > 0) {
+          const newest = freshUnread[0];
+          const notifObj = {
+            id: newest.id,
+            title: newest.title,
+            body: newest.message,
+            ticketCode: newest.ticketCode,
+            complaintId: newest.complaintId,
+            category: newest.category,
+            previousStatus: newest.previousStatus,
+            newStatus: newest.newStatus,
+            receivedAt: newest.created_at,
+            source: 'firestore_realtime',
+          };
+          setLiveFcmNotification(notifObj);
+          displayBrowserStatusNotification(notifObj);
+          loadBootstrap();
+        }
+      },
+      () => {
+        // Non-fatal if offline or not yet signed in to Firestore
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user?.uid, user?.auth_provider]);
+
+  useEffect(() => {
+    if (!isAdminSession) {
+      setAdminWarningRemainingMs(null);
+      return undefined;
+    }
+
+    adminLastActivityRef.current = Date.now();
+    setAdminWarningRemainingMs(null);
+    let lastRecordedActivity = adminLastActivityRef.current;
+    let expiredTriggered = false;
+
+    const evaluateSession = () => {
+      if (expiredTriggered) return;
+      const remaining = computeSessionRemainingMs(
+        adminLastActivityRef.current,
+        Date.now(),
+        ADMIN_SESSION_TIMEOUT_MS
+      );
+      if (remaining <= 0) {
+        expiredTriggered = true;
+        setAdminWarningRemainingMs(null);
+        adminTimeoutHandlerRef.current && adminTimeoutHandlerRef.current();
+        return;
+      }
+      if (remaining <= ADMIN_SESSION_WARNING_MS) {
+        setAdminWarningRemainingMs(remaining);
+      } else {
+        setAdminWarningRemainingMs((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const recordActivity = () => {
+      if (expiredTriggered) return;
+      const now = Date.now();
+      if (now - lastRecordedActivity < 1000) return;
+      // If already past timeout (e.g., laptop woke from sleep), expire instead of extending
+      if (computeSessionRemainingMs(adminLastActivityRef.current, now, ADMIN_SESSION_TIMEOUT_MS) <= 0) {
+        evaluateSession();
+        return;
+      }
+      lastRecordedActivity = now;
+      adminLastActivityRef.current = now;
+      setAdminWarningRemainingMs((prev) => (prev !== null ? null : prev));
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        evaluateSession();
+      }
+    };
+
+    const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll', 'wheel', 'mousemove'];
+    activityEvents.forEach((evt) => {
+      window.addEventListener(evt, recordActivity, { passive: true });
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    const timerId = window.setInterval(evaluateSession, 1000);
+    return () => {
+      window.clearInterval(timerId);
+      activityEvents.forEach((evt) => {
+        window.removeEventListener(evt, recordActivity);
+      });
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, [isAdminSession]);
 
   useEffect(() => {
     if (typeof document !== 'undefined' && document.body) {
@@ -403,6 +1146,21 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={openHelpGuidePage}
+              data-testid="header-help-guide-btn"
+              className={`px-2 py-1 rounded-full text-[10px] font-extrabold border transition inline-flex items-center gap-1 cursor-pointer ${
+                activeTab === 'bantuan'
+                  ? 'bg-amber-400 text-[#0B2D52] border-amber-300'
+                  : 'bg-white/10 text-cyan-100 border-white/20 hover:bg-white/20'
+              }`}
+              title="Buka Bantuan & Panduan (Unduh PDF Manual Guru & Orang Tua)"
+              aria-label="Bantuan dan Panduan"
+            >
+              <HelpCircle className="w-3 h-3" />
+              <span className="hidden md:inline">Panduan</span>
+            </button>
+            <button
+              type="button"
               onClick={toggleLang}
               className={`px-2 py-1 rounded-full text-[10px] font-extrabold border transition inline-flex items-center gap-0.5 ${
                 lang === 'mks'
@@ -423,6 +1181,29 @@ export default function App() {
                 <Bell className="w-3 h-3" /> {unreadNotifCount}
               </button>
             )}
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab(isStaff ? 'dashboard-staf' : 'akun')}
+                className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-400 text-[#0B2D52] inline-flex items-center gap-1 shadow"
+                title={`Masuk sebagai ${roleMeta.label}`}
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span className="hidden sm:inline">{roleMeta.shortLabel}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  syncHashRoute('#/login');
+                  setActiveTab('login');
+                }}
+                className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-white text-[#0B2D52] hover:bg-cyan-50 inline-flex items-center gap-1 shadow cursor-pointer"
+                title="Masuk dengan Google (Siswa/Ortu, Guru, Kepala Sekolah)"
+              >
+                <LogIn className="w-3 h-3" /> Masuk
+              </button>
+            )}
             <span
               className={`text-[10px] font-bold px-2 py-1 rounded-full flex items-center gap-1 ${
                 isOnline ? 'bg-emerald-500/20 text-emerald-200' : 'bg-amber-500/25 text-amber-200'
@@ -434,6 +1215,21 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {!isOnline && (
+        <div
+          role="status"
+          data-testid="offline-mode-banner"
+          className="bg-amber-50 text-amber-950 border-b border-amber-300 px-4 py-2.5 flex items-center justify-center gap-2 text-center"
+        >
+          <WifiOff className="w-4 h-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <p className="text-[11px] font-bold leading-snug">
+            Mode Offline Aktif — Aplikasi &amp; riwayat pengaduan ({(isFirebaseStaff ? firestoreComplaints : trackComplaints).length} tersimpan) tetap dapat dibaca dari cache lokal
+            {offlineHistoryCachedAt ? ` · Sinkron terakhir ${formatOfflineCacheTime(offlineHistoryCachedAt)}` : ''}.
+            {totalQueuedOfflineCount > 0 ? ` ${totalQueuedOfflineCount} laporan menunggu koneksi untuk disinkronkan otomatis.` : ''}
+          </p>
+        </div>
+      )}
 
       {isLocalDataMode() && (
         <div
@@ -505,14 +1301,86 @@ export default function App() {
           </div>
         )}
 
+        <RealtimeStatusNotificationToast
+          notification={liveFcmNotification}
+          onOpenTrack={() => {
+            setLiveFcmNotification(null);
+            setTrackPresetFilter('Semua');
+            setActiveTab(isStaff ? 'dashboard-staf' : 'pantau');
+          }}
+          onDismiss={() => setLiveFcmNotification(null)}
+        />
+
+        {firestorePendingWrites.length > 0 && (
+          <div
+            role="status"
+            data-testid="global-firestore-offline-banner"
+            className="bg-cyan-50 border border-cyan-300 text-[#0B2D52] rounded-2xl p-3 text-xs flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="w-4 h-4 text-[#0E7490] shrink-0" />
+              <span className="font-semibold">
+                {isOnline
+                  ? `Menyinkronkan ${firestorePendingWrites.length} laporan dari antrean persisten Firestore ke Cloud…`
+                  : `${firestorePendingWrites.length} laporan tersimpan di antrean offline Firestore Persistent Storage (otomatis sinkron saat koneksi kembali).`}
+              </span>
+            </div>
+            <span className="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold shrink-0">
+              {isOnline ? 'Sinkronisasi Cloud…' : 'Antrean Firestore'}
+            </span>
+          </div>
+        )}
+
         {offlineCount > 0 && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-3 text-xs flex items-center justify-between">
-            <span>Ada {offlineCount} laporan tersimpan di perangkat (offline).</span>
-            {isOnline && user && (
-              <button onClick={syncOfflineReports} className="px-3 py-1 rounded-xl bg-amber-600 text-white font-bold">
-                Kirim Sekarang
+          <div
+            role="status"
+            data-testid="global-indexeddb-offline-banner"
+            className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3 text-xs flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="w-4 h-4 text-amber-700 shrink-0" />
+              <span className="font-semibold">
+                {isSyncingOffline
+                  ? `Menyinkronkan ${offlineCount} laporan dari IndexedDB ke server sekolah…`
+                  : `Ada ${offlineCount} laporan tersimpan lokal di IndexedDB (${isOnline ? 'siap disinkronkan' : 'menunggu koneksi internet'}).`}
+              </span>
+            </div>
+            {isOnline && (
+              <button
+                type="button"
+                disabled={isSyncingOffline}
+                onClick={syncOfflineReports}
+                data-testid="global-indexeddb-sync-btn"
+                className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                {isSyncingOffline ? 'Menyinkronkan…' : 'Sinkronkan Sekarang'}
               </button>
             )}
+          </div>
+        )}
+
+        {isAdminSession && adminWarningRemainingMs !== null && activeTab !== 'dashboard-staf' && (
+          <div
+            role="alert"
+            data-testid="global-admin-timeout-warning"
+            className="bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm"
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+              <p className="font-bold leading-snug">
+                Sesi Admin akan keluar otomatis dalam{' '}
+                <span className="font-black underline">{formatRemainingCountdown(adminWarningRemainingMs)}</span>{' '}
+                karena tidak ada aktivitas (batas 15 menit).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExtendAdminSession}
+              className="px-3 py-1.5 rounded-xl bg-[#0B2D52] text-white font-extrabold text-[11px] cursor-pointer shrink-0"
+            >
+              Perpanjang Sesi
+            </button>
           </div>
         )}
 
@@ -556,7 +1424,41 @@ export default function App() {
                   <ClipboardList className="w-4 h-4" /> {isStaff ? 'Kelola Aduan' : tLabel(lang, 'ctaTrack')}
                 </button>
               </div>
+              <button
+                type="button"
+                data-testid="beranda-scan-facility-qr-btn"
+                onClick={() => setHomeQrScannerOpen(true)}
+                className="w-full min-h-[48px] bg-amber-400 hover:bg-amber-300 text-[#0B2D52] font-extrabold text-xs py-3 px-4 rounded-2xl flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 shrink-0" />
+                Pindai QR Fasilitas / Peralatan Sekolah → Lapor Instan
+              </button>
             </div>
+
+            {/* Akses Cepat Bantuan & Panduan (PDF Manual Guru & Orang Tua) */}
+            <button
+              type="button"
+              onClick={openHelpGuidePage}
+              data-testid="beranda-help-guide-card"
+              className="w-full bg-white hover:bg-cyan-50/60 rounded-3xl p-4 border border-cyan-200/80 shadow-xs flex items-center justify-between gap-3 text-left transition cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-cyan-50 text-[#0B2D52] border border-cyan-200 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#0B2D52]">
+                    Bantuan &amp; Panduan Penggunaan Aplikasi
+                  </p>
+                  <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                    Unduh buku manual PDF resmi untuk Guru/Staf dan Orang Tua/Siswa + solusi kendala operasional.
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-[#0B2D52] text-white text-[11px] font-extrabold shrink-0">
+                Buka →
+              </span>
+            </button>
 
             {/* Ruang Foto & Sambutan Resmi Kepala Sekolah (Dapat Diperbarui Admin/Kepsek) */}
             <div className="bg-white rounded-3xl p-4 border border-slate-200 shadow-xs space-y-3">
@@ -614,6 +1516,12 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* Galeri Transparansi Aktivitas Sekolah */}
+            <SchoolActivityGallery schoolName={school?.short_name || school?.name} />
+
+            {/* Peta Lokasi Sekolah Interaktif (Web; versi Android menggunakan komponen native maps-compose) */}
+            {!isNativeAndroidPortal() && <SchoolLocationMapCard school={school} />}
 
             {/* Publikasi Rekap Pengaduan Transparan (Siap Screenshot untuk PEKPPP 05B/Screenshot/) */}
             <div className="bg-white rounded-3xl p-4 border border-slate-200 shadow-xs space-y-3">
@@ -676,6 +1584,67 @@ export default function App() {
                   <p className="text-lg font-extrabold text-cyan-800">{publicRecap?.rentan_count ?? 0}</p>
                   <p className="text-[10px] text-cyan-800 font-medium">Rentan →</p>
                 </button>
+              </div>
+
+              {/* Dashboard Statistik Recharts: Tren Pengaduan Masuk (Batang) & Status Penyelesaian (Pie Chart) */}
+              <ComplaintStatsCharts
+                complaints={complaints}
+                stats={stats}
+                publicRecap={publicRecap}
+                compact
+                onSelectStatus={(statusId) => {
+                  if (statusId === 'selesai') setTrackPresetFilter('Selesai');
+                  else if (statusId === 'diproses') setTrackPresetFilter('Sedang Diproses');
+                  else setTrackPresetFilter('Semua');
+                  setActiveTab('pantau');
+                }}
+              />
+
+              {/* Tombol Unduh & Cetak Ringkasan Status Pengaduan PDF (jsPDF) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <span className="text-[10px] font-bold text-slate-600">
+                  Dokumentasi Laporan Sekolah (Format PDF · jsPDF):
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="beranda-print-status-pdf-btn"
+                    onClick={() => {
+                      const res = printComplaintStatusSummaryPdf({
+                        complaints,
+                        stats,
+                        school,
+                        filterLabel: 'Rekap Publik Sekolah',
+                        preparedBy: user?.full_name || 'Portal Publik SI-PAKAINGE MONSA',
+                      });
+                      showToast(
+                        res.mode === 'browser_print'
+                          ? 'Dialog cetak PDF ringkasan status pengaduan dibuka.'
+                          : `Ringkasan PDF berhasil disiapkan (${res.filename}).`
+                      );
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-[#0B2D52] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#0E7490]" /> Cetak PDF
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="beranda-download-status-pdf-btn"
+                    onClick={() => {
+                      const res = downloadComplaintStatusSummaryPdf({
+                        complaints,
+                        stats,
+                        school,
+                        filterLabel: 'Rekap Publik Sekolah',
+                        preparedBy: user?.full_name || 'Portal Publik SI-PAKAINGE MONSA',
+                      });
+                      showToast(`Ringkasan status pengaduan PDF diunduh (${res.filename}).`);
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0B2D52] hover:bg-[#0F4C75] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-amber-300" /> Unduh PDF
+                  </button>
+                </div>
               </div>
 
               {publicRecap?.by_category && publicRecap.by_category.length > 0 && (
@@ -930,9 +1899,11 @@ export default function App() {
               isOnline={isOnline}
               presetCategory={formPresetCategory}
               presetRentan={formPresetRentan}
+              presetFacility={formPresetFacility}
               onClearPreset={() => {
                 setFormPresetCategory('');
                 setFormPresetRentan(false);
+                setFormPresetFacility(null);
               }}
               onToast={showToast}
               onGoTrack={() => {
@@ -944,27 +1915,98 @@ export default function App() {
                 setActiveTab('pantau');
               }}
               onCreated={() => {
-                setOfflineCount(getOfflineQueue().length);
+                refreshPendingOfflineQueue();
                 loadBootstrap();
-                loadSessionAndComplaints(user);
+                if (!isFirebaseUser) {
+                  loadSessionAndComplaints(user);
+                }
               }}
               onNeedAuth={() => setActiveTab('akun')}
+              pendingOfflineItems={pendingOfflineItems}
+              firestorePendingWrites={firestorePendingWrites}
+              isSyncingOffline={isSyncingOffline}
+              onSyncOffline={syncOfflineReports}
+              onDeletePendingOffline={handleDeletePendingOffline}
             />
           )
+        )}
+
+        {activeTab === 'buat-aduan' && (
+          <ComplaintFormTab
+            user={user}
+            school={school}
+            lang={lang}
+            isOnline={isOnline}
+            presetCategory={formPresetCategory}
+            presetRentan={formPresetRentan}
+            presetFacility={formPresetFacility}
+            onClearPreset={() => {
+              setFormPresetCategory('');
+              setFormPresetRentan(false);
+              setFormPresetFacility(null);
+            }}
+            onToast={showToast}
+            onGoTrack={() => {
+              setTrackPresetFilter('Semua');
+              setActiveTab(isStaff ? 'dashboard-staf' : 'pantau');
+            }}
+            onOpenGuestLink={(code, pin) => {
+              setPresetGuestLink({ ticket_code: code, pin });
+              setActiveTab('pantau');
+            }}
+            onCreated={() => {
+              refreshPendingOfflineQueue();
+              loadBootstrap();
+              if (!isFirebaseUser) {
+                loadSessionAndComplaints(user);
+              }
+            }}
+            onNeedAuth={() => setActiveTab('akun')}
+            onBackToDashboard={
+              isStaff
+                ? () => {
+                    syncHashRoute(roleMeta.hash);
+                    setActiveTab('dashboard-staf');
+                  }
+                : undefined
+            }
+            pendingOfflineItems={pendingOfflineItems}
+            firestorePendingWrites={firestorePendingWrites}
+            isSyncingOffline={isSyncingOffline}
+            onSyncOffline={syncOfflineReports}
+            onDeletePendingOffline={handleDeletePendingOffline}
+          />
         )}
 
         {activeTab === 'pantau' && (
           <ComplaintTrackTab
             user={user}
             school={school}
-            complaints={complaints}
+            complaints={trackComplaints}
+            isOnline={isOnline}
+            pendingOfflineItems={pendingOfflineItems}
+            firestorePendingWrites={firestorePendingWrites}
+            isSyncingOffline={isSyncingOffline}
+            onSyncOffline={syncOfflineReports}
+            onDeletePendingOffline={handleDeletePendingOffline}
+            fcmState={fcmState}
+            enablingFcm={enablingFcm}
+            onEnableFcm={handleEnableFcmNotifications}
+            onTestFcm={handleTestFcmNotification}
+            firestoreNotifLogs={firestoreNotifLogs}
+            onMarkFirestoreNotifsRead={async (ids) => {
+              if (user?.uid && ids?.length) {
+                await markUserNotificationsReadFirestore(user.uid, ids);
+                setUnreadNotifCount(0);
+              }
+            }}
             presetFilter={trackPresetFilter}
             presetSubTab={trackSubTab}
             presetGuestLink={presetGuestLink}
             onClearSubTab={() => setTrackSubTab('')}
             onClearGuestLink={() => setPresetGuestLink(null)}
             onToast={showToast}
-            onGoLapor={() => setActiveTab('lapor')}
+            onGoLapor={() => setActiveTab(isStaff ? 'buat-aduan' : 'lapor')}
             onRefresh={() => {
               loadBootstrap();
               loadSessionAndComplaints(user);
@@ -973,32 +2015,192 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'login' && (
+          user ? (
+            <AccountSchoolTab
+              user={user}
+              school={school}
+              demoAccounts={demoAccounts}
+              serverAppInfo={serverAppInfo}
+              checkingUpdate={checkingUpdate}
+              swWaiting={swWaiting}
+              onCheckUpdate={checkForAppUpdates}
+              onOpenSpecs={() => setSpecsOpen(true)}
+              onToast={showToast}
+              onAuthChange={(newUser) => {
+                if (!newUser) {
+                  handleGlobalSignOut();
+                  return;
+                }
+                const nextRole = normalizeRoleFromFirestore(
+                  newUser.role,
+                  newUser.email || newUser.phone_or_email
+                );
+                const nextRoute = getPostLoginRoute(nextRole);
+                handleRoleRoutedLogin({ user: newUser, role: nextRole, route: nextRoute });
+              }}
+              onSchoolUpdated={(updated) => {
+                setSchool(updated);
+                loadBootstrap();
+              }}
+              onTenantChanged={(tenantCode) => {
+                setUser(null);
+                setComplaints([]);
+                setUnreadNotifCount(0);
+                loadBootstrap();
+                showToast(`Beralih pratinjau ke tenant ${tenantCode}. Silakan masuk dengan akun sekolah tersebut.`);
+              }}
+            />
+          ) : (
+            <Login
+              school={school}
+              sessionTimeoutMessage={sessionTimeoutNotice}
+              onDismissSessionTimeout={() => setSessionTimeoutNotice('')}
+              onLoginSuccess={handleRoleRoutedLogin}
+              onCancel={() => {
+                syncHashRoute('#/beranda-pelapor');
+                setActiveTab('beranda');
+              }}
+              onToast={showToast}
+            />
+          )
+        )}
+
+        {activeTab === 'dashboard-staf' && (
+          isStaff ? (
+            <DashboardGuru
+              user={user}
+              school={school}
+              role={resolvedRole}
+              complaints={isFirebaseStaff ? firestoreComplaints : complaints}
+              loading={isFirebaseStaff ? firestoreLoading : schoolComplaintsLoading}
+              dataSource={isFirebaseStaff ? 'firestore' : 'school_api'}
+              adminSessionWarningMs={isAdminSession ? adminWarningRemainingMs : null}
+              onExtendAdminSession={handleExtendAdminSession}
+              onOpenHelpGuide={openHelpGuidePage}
+              onOpenComplaintForm={openStaffComplaintForm}
+              onRefresh={() => {
+                loadBootstrap();
+                if (!isFirebaseStaff) loadSessionAndComplaints(user);
+              }}
+              onSignOut={() => handleGlobalSignOut()}
+              onToast={showToast}
+            />
+          ) : user ? (
+            <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-cyan-50 text-[#0B2D52] flex items-center justify-center">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <h3 className="text-sm font-extrabold text-[#0B2D52]">
+                Akses Khusus Guru, Tim TPPK &amp; Kepala Sekolah
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-md mx-auto">
+                Anda sudah masuk dengan akun Google <strong>{user.email || user.full_name}</strong> sebagai{' '}
+                <strong>{roleMeta.label}</strong>. Hak akses staf sekolah diberikan melalui verifikasi Admin Sekolah di Cloud Firestore.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  syncHashRoute('#/beranda-pelapor');
+                  setActiveTab('beranda');
+                }}
+                className="px-4 py-2.5 rounded-2xl bg-[#0B2D52] text-white text-xs font-extrabold cursor-pointer"
+              >
+                Kembali ke Beranda Pelapor
+              </button>
+            </div>
+          ) : (
+            <Login
+              school={school}
+              sessionTimeoutMessage={sessionTimeoutNotice}
+              onDismissSessionTimeout={() => setSessionTimeoutNotice('')}
+              onLoginSuccess={handleRoleRoutedLogin}
+              onCancel={() => {
+                syncHashRoute('#/beranda-pelapor');
+                setActiveTab('beranda');
+              }}
+              onToast={showToast}
+            />
+          )
+        )}
+
         {activeTab === 'akun' && (
-          <AccountSchoolTab
+          !user && !showLegacyAccountSetup && !isNativeShell ? (
+            <div className="space-y-3">
+              <Login
+                school={school}
+                sessionTimeoutMessage={sessionTimeoutNotice}
+                onDismissSessionTimeout={() => setSessionTimeoutNotice('')}
+                onLoginSuccess={handleRoleRoutedLogin}
+                onToast={showToast}
+              />
+              {!isDemoDisabled && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowLegacyAccountSetup(true)}
+                    className="text-[11px] font-bold text-cyan-800 hover:text-[#0B2D52] underline py-1 cursor-pointer"
+                  >
+                    Pengaturan Server Sekolah &amp; Mode Pengembang →
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <AccountSchoolTab
+              user={user}
+              school={school}
+              demoAccounts={demoAccounts}
+              serverAppInfo={serverAppInfo}
+              checkingUpdate={checkingUpdate}
+              swWaiting={swWaiting}
+              onCheckUpdate={checkForAppUpdates}
+              onOpenSpecs={() => setSpecsOpen(true)}
+              onToast={showToast}
+              onAuthChange={(newUser) => {
+                if (!newUser) {
+                  handleGlobalSignOut();
+                  return;
+                }
+                const nextRole = normalizeRoleFromFirestore(
+                  newUser.role,
+                  newUser.email || newUser.phone_or_email
+                );
+                const nextRoute = getPostLoginRoute(nextRole);
+                handleRoleRoutedLogin({ user: newUser, role: nextRole, route: nextRoute });
+              }}
+              onSchoolUpdated={(updated) => {
+                setSchool(updated);
+                loadBootstrap();
+              }}
+              onTenantChanged={(tenantCode) => {
+                setUser(null);
+                setComplaints([]);
+                setUnreadNotifCount(0);
+                loadBootstrap();
+                showToast(`Beralih pratinjau ke tenant ${tenantCode}. Silakan masuk dengan akun sekolah tersebut.`);
+              }}
+            />
+          )
+        )}
+
+        {activeTab === 'bantuan' && (
+          <HelpGuidePage
             user={user}
             school={school}
-            demoAccounts={demoAccounts}
-            serverAppInfo={serverAppInfo}
-            checkingUpdate={checkingUpdate}
-            swWaiting={swWaiting}
-            onCheckUpdate={checkForAppUpdates}
-            onOpenSpecs={() => setSpecsOpen(true)}
+            resolvedRole={resolvedRole}
+            onBackToDashboard={() => {
+              if (isStaff) {
+                const target = getPostLoginRoute(resolvedRole);
+                syncHashRoute(target.hash);
+                setActiveTab('dashboard-staf');
+              } else {
+                syncHashRoute('#/beranda-pelapor');
+                setActiveTab('beranda');
+              }
+            }}
+            onOpenChatbot={() => setChatOpen(true)}
             onToast={showToast}
-            onAuthChange={(newUser) => {
-              setUser(newUser);
-              loadSessionAndComplaints(newUser);
-            }}
-            onSchoolUpdated={(updated) => {
-              setSchool(updated);
-              loadBootstrap();
-            }}
-            onTenantChanged={(tenantCode) => {
-              setUser(null);
-              setComplaints([]);
-              setUnreadNotifCount(0);
-              loadBootstrap();
-              showToast(`Beralih pratinjau ke tenant ${tenantCode}. Silakan masuk dengan akun sekolah tersebut.`);
-            }}
           />
         )}
       </main>
@@ -1175,6 +2377,16 @@ export default function App() {
           </div>
         </div>
       )}
+      <FacilityQrScannerModal
+        open={homeQrScannerOpen}
+        onClose={() => setHomeQrScannerOpen(false)}
+        onFacilityDetected={(facility) => {
+          setFormPresetFacility(facility);
+          setActiveTab(isStaff ? 'buat-aduan' : 'lapor');
+          showToast(`Fasilitas "${facility.name}" (${facility.code}) ditautkan. Silakan lengkapi laporan.`);
+        }}
+        onToast={showToast}
+      />
     </div>
   );
 }

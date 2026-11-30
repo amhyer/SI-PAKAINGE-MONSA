@@ -15,10 +15,15 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import id.makassar.monsalapor.BuildConfig
 import id.makassar.monsalapor.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +116,8 @@ fun onGoogleSignInClicked(
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
+    preferAuthorizedAccounts: Boolean = false,
+    expectedEmail: String? = null,
 ) {
     val clientId = try {
         context.getString(R.string.default_web_client_id)
@@ -123,17 +130,47 @@ fun onGoogleSignInClicked(
         onAuthError("Konteks Activity tidak tersedia untuk Google Sign-In.")
         return
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+    val normalizedExpectedEmail = expectedEmail?.trim()?.lowercase(java.util.Locale.US)
+        ?.takeIf { it.isNotBlank() }
+
+    suspend fun fetchGoogleCredential(): androidx.credentials.Credential {
+        if (preferAuthorizedAccounts) {
+            val authorizedRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(
+                    GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(true)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(false)
+                        .build(),
+                )
+                .build()
+            try {
+                return credentialManager.getCredential(activity, authorizedRequest).credential
+            } catch (_: NoCredentialException) {
+                // No previously authorized Google account cached on device; fall back to full Google account picker
+            }
+        }
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+        return credentialManager.getCredential(activity, request).credential
+    }
+
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = fetchGoogleCredential()
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val googleCredential = GoogleIdTokenCredential.createFrom(cred.data)
+                val chosenEmail = googleCredential.id.trim().lowercase(java.util.Locale.US)
+                if (normalizedExpectedEmail != null && chosenEmail.isNotBlank() && chosenEmail != normalizedExpectedEmail) {
+                    onAuthError(
+                        "Akun Google yang dipilih ($chosenEmail) berbeda dengan email terdaftar ($normalizedExpectedEmail). Silakan pilih akun $normalizedExpectedEmail atau kosongkan kolom email.",
+                    )
+                    return@launch
+                }
                 Firebase.auth.signInWithCredential(
-                    GoogleAuthProvider.getCredential(token, null),
+                    GoogleAuthProvider.getCredential(googleCredential.idToken, null),
                 ).await()
                 onAuthSuccess()
             } else {
@@ -170,5 +207,66 @@ fun signOutWithCleanup(
                 onSignOutComplete()
             }
         }
+    }
+}
+
+sealed interface PasswordResetResult {
+    data class Sent(val message: String) : PasswordResetResult
+    data class Error(val message: String) : PasswordResetResult
+}
+
+internal val RECOVERY_EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+
+internal const val GENERIC_PASSWORD_RESET_SENT_MESSAGE =
+    "Jika email tersebut terdaftar di Firebase Auth, tautan pemulihan kata sandi yang aman telah dikirim. Periksa kotak masuk atau folder spam Anda."
+
+internal fun normalizeRecoveryEmail(rawEmail: String): String? {
+    val normalized = rawEmail.trim().lowercase(java.util.Locale.US)
+    if (normalized.length !in 5..150) return null
+    return normalized.takeIf { RECOVERY_EMAIL_REGEX.matches(it) }
+}
+
+/**
+ * Sends a Firebase Auth password recovery email with strict validation and
+ * anti-enumeration responses (never discloses whether an email exists).
+ */
+suspend fun sendSecurePasswordResetEmail(
+    rawEmail: String,
+    firebaseAuth: FirebaseAuth? = null,
+): PasswordResetResult {
+    val validEmail = normalizeRecoveryEmail(rawEmail)
+        ?: return PasswordResetResult.Error(
+            "Masukkan alamat email terdaftar yang valid (contoh: nama@belajar.id atau nama@gmail.com).",
+        )
+
+    return try {
+        val auth = firebaseAuth ?: Firebase.auth
+        auth.useAppLanguage()
+        auth.sendPasswordResetEmail(validEmail).await()
+        PasswordResetResult.Sent(GENERIC_PASSWORD_RESET_SENT_MESSAGE)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: FirebaseAuthInvalidUserException) {
+        // Anti-enumeration: respond identically when email is not registered
+        PasswordResetResult.Sent(GENERIC_PASSWORD_RESET_SENT_MESSAGE)
+    } catch (_: FirebaseAuthInvalidCredentialsException) {
+        PasswordResetResult.Error(
+            "Format alamat email tidak valid. Periksa kembali penulisan email Anda.",
+        )
+    } catch (_: FirebaseTooManyRequestsException) {
+        PasswordResetResult.Error(
+            "Terlalu banyak permintaan pemulihan kata sandi. Tunggu beberapa menit lalu coba lagi.",
+        )
+    } catch (_: FirebaseNetworkException) {
+        PasswordResetResult.Error(
+            "Koneksi internet tidak tersedia. Periksa jaringan Anda lalu coba lagi.",
+        )
+    } catch (e: Exception) {
+        if (BuildConfig.DEBUG) {
+            Log.e(AUTH_TAG, "Password reset request failed: ${e.javaClass.simpleName}", e)
+        }
+        PasswordResetResult.Error(
+            "Tidak dapat mengirim email pemulihan saat ini. Pastikan koneksi aktif atau gunakan Google Sign-In.",
+        )
     }
 }

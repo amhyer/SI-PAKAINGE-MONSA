@@ -2,17 +2,22 @@ package id.makassar.monsalapor
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import id.makassar.monsalapor.firebase.MonsaFirestoreProvider
+import id.makassar.monsalapor.firebase.MonsaNotificationChannels
 import id.makassar.monsalapor.firebase.configureAppCheck
 import id.makassar.monsalapor.ui.AccessibilityViewModel
 import id.makassar.monsalapor.ui.MonsaAppShell
@@ -20,11 +25,20 @@ import id.makassar.monsalapor.ui.theme.SiPakaingeMonsaTheme
 
 class MainActivity : ComponentActivity() {
     private var launchQuery by mutableStateOf<String?>(null)
+    private var openComplaintsTabToken by mutableIntStateOf(0)
+    private var lastUserInteractionElapsedMs by mutableLongStateOf(SystemClock.elapsedRealtime())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MonsaFirestoreProvider.initializeOfflinePersistence(applicationContext)
         configureAppCheck(this, intent)
+        MonsaNotificationChannels.ensureChannels(this)
         launchQuery = intent?.data?.query
+        if (intent?.getStringExtra(MonsaNotificationChannels.EXTRA_OPEN_TAB) ==
+            MonsaNotificationChannels.TAB_CLOUD_COMPLAINTS
+        ) {
+            openComplaintsTabToken += 1
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(NAVY_BAR_COLOR),
             navigationBarStyle = SystemBarStyle.dark(NAVY_BAR_COLOR),
@@ -58,6 +72,11 @@ class MainActivity : ComponentActivity() {
             ) {
                 MonsaAppShell(
                     initialQuery = launchQuery,
+                    openComplaintsTabToken = openComplaintsTabToken,
+                    lastUserInteractionElapsedMs = lastUserInteractionElapsedMs,
+                    onRecordUserActivity = {
+                        lastUserInteractionElapsedMs = SystemClock.elapsedRealtime()
+                    },
                     a11yState = a11yState,
                     onOpenA11yPanel = a11yViewModel::openPanel,
                     onCloseA11yPanel = a11yViewModel::closePanel,
@@ -71,13 +90,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastUserInteractionElapsedMs = SystemClock.elapsedRealtime()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        lastUserInteractionElapsedMs = SystemClock.elapsedRealtime()
         configureAppCheck(this, intent)
         val updatedQuery = intent.data?.query
         if (!updatedQuery.isNullOrBlank()) {
             launchQuery = updatedQuery
+        }
+        if (intent.getStringExtra(MonsaNotificationChannels.EXTRA_OPEN_TAB) ==
+            MonsaNotificationChannels.TAB_CLOUD_COMPLAINTS
+        ) {
+            openComplaintsTabToken += 1
         }
     }
 

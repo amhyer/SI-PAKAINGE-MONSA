@@ -84,14 +84,16 @@ class SchoolMapsViewModel : ViewModel() {
                 val sources = chunks.mapNotNull { chunk ->
                     val maps = chunk.maps
                     val web = chunk.web
+                    val mapsUri = maps?.uri?.trim()?.takeIf(::isSafeExternalWebUrl)
+                    val webUri = web?.uri?.trim()?.takeIf(::isSafeExternalWebUrl)
                     when {
-                        maps != null && !maps.uri.isNullOrBlank() -> MapsPlaceSource(
-                            title = maps.title?.takeIf { it.isNotBlank() } ?: "Lokasi Google Maps",
-                            uri = maps.uri!!,
+                        mapsUri != null -> MapsPlaceSource(
+                            title = maps?.title?.takeIf { it.isNotBlank() } ?: "Lokasi Google Maps",
+                            uri = mapsUri,
                         )
-                        web != null && !web.uri.isNullOrBlank() -> MapsPlaceSource(
-                            title = web.title?.takeIf { it.isNotBlank() } ?: "Referensi Lokasi",
-                            uri = web.uri!!,
+                        webUri != null -> MapsPlaceSource(
+                            title = web?.title?.takeIf { it.isNotBlank() } ?: "Referensi Lokasi",
+                            uri = webUri,
                         )
                         else -> null
                     }
@@ -130,5 +132,11 @@ class SchoolMapsViewModel : ViewModel() {
         private const val TIMEOUT_MS = 60_000L
         const val SCHOOL_LAT = -5.1494
         const val SCHOOL_LNG = 119.4209
+
+        internal fun isSafeExternalWebUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            return trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+        }
     }
 }

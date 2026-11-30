@@ -1,5 +1,14 @@
 package id.makassar.monsalapor.ui.complaints
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,14 +39,18 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Handyman
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,8 +62,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,10 +73,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import id.makassar.monsalapor.R
 import id.makassar.monsalapor.data.ComplaintReceipt
 import id.makassar.monsalapor.data.ComplaintSubmission
@@ -149,10 +167,146 @@ fun ComplaintFormComponent(
     var anonymousReport by rememberSaveable { mutableStateOf(true) }
     var reporterName by rememberSaveable { mutableStateOf(defaultReporterName) }
 
+    val context = LocalContext.current
     var locationError by rememberSaveable { mutableStateOf<String?>(null) }
     var descriptionError by rememberSaveable { mutableStateOf<String?>(null) }
 
+    var isDictating by remember { mutableStateOf(false) }
+    var interimSpeechText by remember { mutableStateOf("") }
+    var voiceDictationError by remember { mutableStateOf<String?>(null) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+    val micDeniedMsg = stringResource(R.string.cloud_voice_dictate_mic_denied)
+    val speechUnavailableMsg = stringResource(R.string.cloud_voice_dictate_unavailable)
+    val noSpeechMsg = stringResource(R.string.cloud_voice_dictate_no_speech)
+    val genericSpeechErrMsg = stringResource(R.string.cloud_voice_dictate_error)
+
+    fun stopVoiceDictation() {
+        runCatching {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        }
+        speechRecognizer = null
+        isDictating = false
+        interimSpeechText = ""
+    }
+
+    fun startNativeVoiceDictation() {
+        voiceDictationError = null
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            voiceDictationError = speechUnavailableMsg
+            return
+        }
+        stopVoiceDictation()
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer.setRecognitionListener(
+            object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    isDictating = true
+                    voiceDictationError = null
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    isDictating = false
+                }
+
+                override fun onError(error: Int) {
+                    isDictating = false
+                    interimSpeechText = ""
+                    voiceDictationError = when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> micDeniedMsg
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> noSpeechMsg
+                        SpeechRecognizer.ERROR_CLIENT -> null
+                        else -> genericSpeechErrMsg
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    isDictating = false
+                    interimSpeechText = ""
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (spoken.isNotEmpty()) {
+                        val merged = if (description.isBlank()) {
+                            spoken.replaceFirstChar { it.uppercase() }
+                        } else {
+                            "${description.trimEnd()} $spoken"
+                        }
+                        description = merged.take(MAX_DESCRIPTION_LEN)
+                        descriptionError = null
+                        onClearSubmitError()
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    interimSpeechText = partial
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            },
+        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        speechRecognizer = recognizer
+        isDictating = true
+        runCatching { recognizer.startListening(intent) }.onFailure {
+            stopVoiceDictation()
+            voiceDictationError = genericSpeechErrMsg
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startNativeVoiceDictation()
+        } else {
+            voiceDictationError = micDeniedMsg
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopVoiceDictation()
+        }
+    }
+
+    fun toggleVoiceDictation() {
+        if (isDictating) {
+            stopVoiceDictation()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startNativeVoiceDictation()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     fun resetForm() {
+        stopVoiceDictation()
         category = COMPLAINT_CATEGORY_OPTIONS.first().id
         urgency = "Penting"
         priorityRentan = false
@@ -166,6 +320,7 @@ fun ComplaintFormComponent(
         reporterName = defaultReporterName
         locationError = null
         descriptionError = null
+        voiceDictationError = null
         onClearSubmitError()
     }
 
@@ -508,8 +663,136 @@ fun ComplaintFormComponent(
                 )
             }
 
-            // Step 5: Incident Description
+            // Step 5: Incident Description + Voice Dictation
             FormSectionCard(title = stringResource(R.string.cloud_description_section_title)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.cloud_voice_dictate_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    )
+                    FilledTonalButton(
+                        onClick = ::toggleVoiceDictation,
+                        enabled = !isSubmitting,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (isDictating) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            contentColor = if (isDictating) {
+                                MaterialTheme.colorScheme.onError
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("cloud_description_voice_btn"),
+                    ) {
+                        Icon(
+                            imageVector = if (isDictating) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = stringResource(R.string.cloud_voice_dictate_cd),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (isDictating) {
+                                    R.string.cloud_voice_dictate_stop
+                                } else {
+                                    R.string.cloud_voice_dictate_start
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = isDictating) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_voice_dictation_live_banner"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.cloud_voice_dictate_listening),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            if (interimSpeechText.isNotBlank()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.cloud_voice_dictate_interim,
+                                        interimSpeechText,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontStyle = FontStyle.Italic,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = voiceDictationError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_voice_dictation_error_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MicOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = voiceDictationError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = description,
                     onValueChange = {
@@ -757,7 +1040,13 @@ private fun ComplaintReceiptCard(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = stringResource(R.string.cloud_receipt_title),
+                        text = stringResource(
+                            if (receipt.queuedOffline) {
+                                R.string.cloud_receipt_offline_title
+                            } else {
+                                R.string.cloud_receipt_title
+                            },
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -785,6 +1074,15 @@ private fun ComplaintReceiptCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
+            if (receipt.queuedOffline) {
+                Text(
+                    text = stringResource(R.string.cloud_receipt_offline_desc),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("receipt_offline_queued_notice"),
+                )
+            }
 
             OutlinedButton(
                 onClick = onViewHistory,

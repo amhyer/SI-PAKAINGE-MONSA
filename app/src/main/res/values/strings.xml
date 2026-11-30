@@ -37,11 +37,74 @@
     <string name="nav_maps">Peta Sekolah</string>
 
     <!-- Google Sign-In & Auth -->
-    <string name="auth_title">Masuk ke SI-PAKAINGE MONSA</string>
-    <string name="auth_subtitle">Masuk dengan akun Google untuk menyinkronkan pengaduan Cloud Firestore, Asisten Gemini, Suara Live, dan Peta Lokasi Sekolah.</string>
+    <string name="auth_title">Masuk Akun Sekolah &amp; Terdaftar</string>
+    <string name="auth_subtitle">Akun dan kata sandi untuk Orang Tua/Wali, Siswa, Guru/TPPK, dan Kepala Sekolah dibuat oleh Admin Sekolah.</string>
+    <string name="auth_tab_login">Masuk Akun</string>
+    <string name="auth_tab_register">Daftar Non-Wali</string>
+    <string name="auth_admin_provisioned_banner">Akun &amp; kata sandi untuk Orang Tua/Wali Murid, Siswa, Guru/TPPK, dan Kepala Sekolah dibuat langsung oleh Admin Sekolah. Masuk menggunakan akun terdaftar Anda di bawah ini.</string>
+    <string name="auth_registered_email_label">Username Admin atau Email Terdaftar</string>
+    <string name="auth_registered_email_placeholder">admin (Admin) atau email terdaftar</string>
+    <string name="auth_registered_email_helper">Khusus Admin Sekolah cukup ketik \"admin\". Untuk Orang Tua/Siswa, Guru/TPPK, Kepala Sekolah, dan Masyarakat Umum gunakan email terdaftar.</string>
+    <string name="auth_registered_email_invalid">Format email tidak valid. Contoh: nama@gmail.com atau nama@belajar.id.</string>
+    <string name="auth_email_error_spaces">Username atau alamat email tidak boleh mengandung spasi.</string>
+    <string name="auth_email_error_missing_at">Format email tidak valid: sertakan tanda \"@\" (khusus Admin Sekolah cukup ketik \"admin\").</string>
+    <string name="auth_email_error_invalid_domain">Domain email belum lengkap (contoh: @gmail.com atau @monsa.sch.id).</string>
+    <string name="auth_email_valid_cd">Akun login valid</string>
+    <string name="auth_email_invalid_cd">Format email tidak valid</string>
+    <string name="auth_login_email_required">Masukkan \"admin\" atau alamat email akun terdaftar Anda terlebih dahulu.</string>
+    <string name="auth_login_password_label">Kata Sandi</string>
+    <string name="auth_login_password_placeholder">Masukkan kata sandi dari Admin Sekolah</string>
+    <string name="auth_login_password_required">Masukkan kata sandi akun Anda terlebih dahulu.</string>
+    <string name="auth_login_password_min_error">Kata sandi minimal 6 karakter.</string>
+    <string name="auth_sign_in_registered">Masuk dengan Akun Terdaftar</string>
     <string name="auth_sign_in_google">Masuk dengan Google</string>
+    <string name="auth_register_non_parent_title">Daftar Baru (Khusus Non-Orang Tua Siswa)</string>
+    <string name="auth_register_non_parent_notice">Pendaftaran baru hanya berlaku bagi Masyarakat Umum / pengguna yang TIDAK memiliki anak bersekolah di UPTD SPF SDN Unggulan Mongisidi 1. Bagi Orang Tua/Wali, Siswa, Guru, dan Kepala Sekolah, akun &amp; kata sandi dibuat oleh Admin Sekolah (gunakan tab Masuk Akun).</string>
+    <string name="auth_register_name_label">Nama Lengkap (Opsional)</string>
+    <string name="auth_register_name_placeholder">Kosongkan untuk memakai nama profil Google</string>
+    <string name="auth_register_category_label">Kategori Pendaftar (Non-Orang Tua Siswa)</string>
+    <string name="auth_register_role_parent">Masyarakat Umum</string>
+    <string name="auth_register_role_student">Warga Sekitar</string>
+    <string name="auth_register_role_community">Alumni / Mitra</string>
+    <string name="auth_register_non_parent_checkbox">Saya menyatakan tidak memiliki anak yang bersekolah di UPTD SPF SDN Unggulan Mongisidi 1 Makassar.</string>
+    <string name="auth_register_non_parent_required_error">Centang pernyataan terlebih dahulu. Pendaftaran baru hanya berlaku bagi pengguna yang tidak memiliki anak bersekolah di sekolah ini.</string>
+    <string name="auth_register_google_button">Daftar Sebagai Masyarakat Umum</string>
+    <string name="auth_register_sop_note">Akun Masyarakat Umum aktif sebagai Pelapor Publik. Jika Anda Orang Tua Murid, Guru/TPPK, atau Kepala Sekolah, gunakan akun yang dibuatkan oleh Admin Sekolah di tab Masuk Akun.</string>
+    <string name="auth_security_note">Autentikasi menggunakan verifikasi resmi Google Sign-In untuk menjaga keamanan data pengaduan sekolah.</string>
+    <string name="auth_forgot_password_action">Lupa Kata Sandi?</string>
+    <string name="auth_forgot_password_title">Pemulihan Kata Sandi</string>
+    <string name="auth_forgot_password_desc">Masukkan alamat email akun terdaftar Anda. Firebase Auth akan mengirimkan tautan pemulihan kata sandi yang aman ke email tersebut.</string>
+    <string name="auth_forgot_password_google_note">Catatan: Jika Anda masuk menggunakan akun Google, pemulihan sandi juga dikelola melalui Keamanan Akun Google.</string>
+    <string name="auth_forgot_password_send">Kirim Email Pemulihan</string>
+    <string name="auth_forgot_password_sending">Mengirim tautan…</string>
+    <string name="auth_forgot_password_resend_wait">Kirim Ulang (%1$dd)</string>
+    <string name="auth_forgot_password_close">Tutup</string>
+    <string name="auth_register_password_label">Kata Sandi Keamanan Akun</string>
+    <string name="auth_register_password_placeholder">Minimal 8 karakter, angka &amp; simbol (!@#$)</string>
+    <string name="auth_password_show_cd">Tampilkan kata sandi</string>
+    <string name="auth_password_hide_cd">Sembunyikan kata sandi</string>
+    <string name="auth_register_password_weak_error">Kata sandi belum memenuhi syarat keamanan: minimal 8 karakter, mengandung angka (0–9), dan karakter khusus (!@#$%^&amp;*).</string>
+    <string name="pw_strength_title">Kekuatan Kata Sandi</string>
+    <string name="pw_strength_empty">Belum diisi</string>
+    <string name="pw_strength_weak">Lemah</string>
+    <string name="pw_strength_fair">Cukup</string>
+    <string name="pw_strength_good">Kuat</string>
+    <string name="pw_strength_strong">Sangat Kuat</string>
+    <string name="pw_strength_meter_cd">Kekuatan kata sandi: %1$s, skor %2$d dari 4</string>
+    <string name="pw_rule_min_length">Minimal %1$d karakter</string>
+    <string name="pw_rule_digit">Mengandung minimal 1 angka (0–9)</string>
+    <string name="pw_rule_special_char">Mengandung minimal 1 karakter khusus (!@#$%^&amp;*)</string>
+    <string name="pw_rule_mixed_case">Kombinasi huruf besar &amp; kecil (nilai tambah)</string>
     <string name="auth_signing_in">Menghubungkan akun Google…</string>
-    <string name="auth_sign_out_cd">Keluar dari akun Google</string>
+    <string name="auth_signing_in_school">Masuk ke Dashboard Sekolah…</string>
+    <string name="auth_or_google_divider">atau masuk dengan Google</string>
+    <string name="auth_school_default_hint">Admin bawaan: username \"admin\" · kata sandi \"demo123\". Untuk peran lain gunakan email terdaftar atau tombol Masuk dengan Google.</string>
+    <string name="auth_sign_out_cd">Keluar dari akun</string>
+    <string name="cloud_google_link_title">Hubungkan Akun Google untuk Fitur Cloud</string>
+    <string name="cloud_google_link_desc">Anda sudah masuk sebagai %1$s (%2$s) di Dashboard Portal Sekolah. Untuk menyinkronkan pengaduan real-time ke Cloud Firestore, notifikasi push FCM, dan Asisten AI Gemini, hubungkan akun Google Anda di bawah ini.</string>
+    <string name="cloud_google_link_button">Hubungkan Akun Google</string>
+    <string name="cloud_google_link_back_dashboard">Kembali ke Dashboard Portal</string>
+    <string name="nav_dashboard">Dashboard</string>
 
     <!-- Cloud Complaints (Firestore) -->
     <string name="cloud_title">Pengaduan Cloud</string>
@@ -52,7 +115,7 @@
     <string name="dash_realtime_banner">Analitik Real-Time · Diperbarui otomatis dari Cloud Firestore</string>
     <string name="dash_scope_school">Semua Sekolah</string>
     <string name="dash_scope_mine">Laporan Saya</string>
-    <string name="dash_admin_banner">Mode Pengelola Sekolah · Memantau seluruh aduan masuk secara real-time</string>
+    <string name="dash_admin_banner">Mode %1$s · Memantau seluruh aduan sekolah secara real-time</string>
     <string name="dash_kpi_total">Total Laporan</string>
     <string name="dash_kpi_completion">Terselesaikan</string>
     <string name="dash_kpi_rentan">Prioritas Rentan</string>
@@ -100,7 +163,19 @@
     <string name="cloud_submit">Kirim Pengaduan ke Cloud</string>
     <string name="cloud_submitting">Menyimpan ke Cloud Firestore…</string>
     <string name="cloud_receipt_title">Pengaduan Berhasil Tersimpan</string>
+    <string name="cloud_receipt_offline_title">Pengaduan Tersimpan di Cache Offline</string>
+    <string name="cloud_receipt_offline_desc">Perangkat sedang offline. Laporan telah disimpan aman di cache Firestore dan akan dikirim otomatis saat koneksi internet kembali.</string>
+    <string name="cloud_pending_sync_badge">Menunggu Sinkron</string>
+    <string name="cloud_offline_queue_banner_title">Antrean Offline Firestore (%1$d laporan)</string>
+    <string name="cloud_offline_queue_banner_desc">Tersimpan aman di cache persisten Firestore · akan tersinkronisasi otomatis ke Cloud saat internet kembali.</string>
     <string name="cloud_receipt_view_history">Lihat di Riwayat Cloud</string>
+
+    <!-- Admin 15-Minute Inactivity Session Timeout -->
+    <string name="admin_timeout_warning_title">Sesi Admin Akan Berakhir</string>
+    <string name="admin_timeout_warning_desc">Demi keamanan, sesi Dashboard Admin akan keluar otomatis dalam %1$s karena tidak ada aktivitas selama 15 menit.</string>
+    <string name="admin_timeout_extend_button">Perpanjang Sesi</string>
+    <string name="admin_timeout_logout_now">Keluar Sekarang</string>
+    <string name="admin_timeout_expired_banner">Sesi Dashboard Admin telah berakhir otomatis setelah 15 menit tidak aktif demi keamanan. Silakan masuk kembali.</string>
     <string name="cloud_filter_all">Semua</string>
     <string name="cloud_filter_waiting">Menunggu</string>
     <string name="cloud_filter_in_progress">Diproses</string>
@@ -159,6 +234,13 @@
     <string name="maps_loading_map">Memuat peta Google Maps…</string>
     <string name="maps_offline_fallback">Peta membutuhkan koneksi internet. Gunakan tombol Buka di Google Maps atau Rute ke Sekolah di bawah.</string>
     <string name="maps_sdk_key_hint">Ketuk titik lokasi di atas untuk berpindah ke Kampus Utama, Gerbang Inklusif, atau Koridor Jl. R.W. Monginsidi.</string>
+    <string name="beranda_map_title">Lokasi Sekolah (Google Maps Interaktif)</string>
+    <string name="beranda_map_subtitle">Jl. R.W. Monginsidi No. 13, Maricaya Baru, Makassar</string>
+    <string name="beranda_map_show">Tampilkan Peta</string>
+    <string name="beranda_map_hide">Ringkas</string>
+    <string name="beranda_map_toggle_cd">Tampilkan atau sembunyikan peta lokasi sekolah di beranda</string>
+    <string name="beranda_map_full_tab">Eksplorasi Sekitar</string>
+    <string name="beranda_map_directions">Petunjuk Rute</string>
 
     <!-- In-App & Email Status Notifications -->
     <string name="notif_bell_cd">Buka pusat notifikasi status pengaduan</string>
@@ -171,4 +253,145 @@
     <string name="notif_view_history">Lihat Riwayat</string>
     <string name="notif_send_email">Kirim Email</string>
     <string name="notif_unread_badge">Baru</string>
+
+    <!-- School Staff Role Management (Admin, Kepala Sekolah, Guru/TPPK) -->
+    <string name="staff_manage_cd">Kelola akses Admin, Kepala Sekolah, dan Guru</string>
+    <string name="staff_manage_action">Kelola Akses Kepsek &amp; Guru</string>
+    <string name="staff_sheet_title">Kelola Akses Sekolah</string>
+    <string name="staff_sheet_subtitle">Daftarkan akun Google Kepala Sekolah, Guru/TPPK, atau Admin tambahan. Hak akses otomatis aktif saat mereka masuk dengan Google.</string>
+    <string name="staff_form_title">Tambah atau Perbarui Akses Staf</string>
+    <string name="staff_email_label">Email Google Staf *</string>
+    <string name="staff_email_placeholder">Contoh: nama@gmail.com atau @belajar.id</string>
+    <string name="staff_name_label">Nama Lengkap *</string>
+    <string name="staff_name_placeholder">Contoh: Andi Windayani, S.Pd., M.Pd.</string>
+    <string name="staff_role_label">Peran Akses Sekolah</string>
+    <string name="staff_unit_label">Jabatan / Unit / Kelas (Opsional)</string>
+    <string name="staff_unit_placeholder">Contoh: Pimpinan Sekolah, Tim TPPK, Wali Kelas IV-A</string>
+    <string name="staff_save_button">Simpan Akses Staf</string>
+    <string name="staff_saving_button">Menyimpan…</string>
+    <string name="staff_list_title">Daftar Staf Terdaftar</string>
+    <string name="staff_primary_admin_badge">Admin Utama</string>
+    <string name="staff_primary_admin_desc">Hak akses permanen pengelola utama sekolah</string>
+    <string name="staff_empty_list">Belum ada email Kepala Sekolah atau Guru tambahan yang didaftarkan. Tambahkan melalui formulir di atas.</string>
+    <string name="staff_remove_cd">Hapus akses staf</string>
+    <string name="staff_remove_dialog_title">Cabut Akses Staf?</string>
+    <string name="staff_remove_dialog_desc">Akun %1$s (%2$s) akan kembali menjadi pengguna biasa dan tidak dapat lagi memantau aduan seluruh sekolah.</string>
+    <string name="staff_remove_confirm">Cabut Akses</string>
+    <string name="staff_history_banner">Mode %1$s · Menampilkan seluruh pengaduan sekolah untuk ditindaklanjuti</string>
+    <string name="staff_reply_button">Balas</string>
+    <string name="staff_reply_dialog_title">Tindak Lanjut &amp; Balasan Pelapor</string>
+    <string name="staff_reply_status_label">Perbarui Status Penanganan</string>
+    <string name="staff_reply_input_label">Balasan / Tindak Lanjut Resmi *</string>
+    <string name="staff_reply_input_placeholder">Tuliskan langkah penanganan, jadwal koordinasi, atau hasil penyelesaian…</string>
+    <string name="staff_reply_send">Kirim Balasan</string>
+    <string name="staff_reply_official_header">Balasan Resmi · %1$s (%2$s)</string>
+
+    <!-- Kepala Sekolah Monthly PDF Export for Dinas Pendidikan -->
+    <string name="pdf_export_badge">Pelaporan Dinas Pendidikan · A4</string>
+    <string name="pdf_export_title">Ekspor Statistik Pengaduan Bulanan (PDF)</string>
+    <string name="pdf_export_desc">Dokumen A4 ber-Kop Surat resmi UPTD SPF SDN Unggulan Mongisidi 1 dengan tabel cetak rapi, baris total, badge status, dan blok pengesahan Kepala Sekolah.</string>
+    <string name="pdf_export_period_label">Pilih Periode Bulan:</string>
+    <string name="pdf_export_doc_number_label">Nomor Surat</string>
+    <string name="pdf_export_preview_show">Pratinjau Tabel Cetak</string>
+    <string name="pdf_export_preview_hide">Tutup Pratinjau Tabel</string>
+    <string name="pdf_export_signatory_toggle">Pengesahan &amp; No. Surat</string>
+    <string name="pdf_export_principal_name_label">Nama Kepala Sekolah</string>
+    <string name="pdf_export_principal_nip_label">NIP Kepala Sekolah (Opsional)</string>
+    <string name="pdf_export_custom_doc_label">Nomor Dokumen (Opsional)</string>
+    <string name="pdf_export_preview_title">Pratinjau Tabel Cetak A4 · %1$s</string>
+    <string name="pdf_export_save_button">Simpan PDF</string>
+    <string name="pdf_export_share_button">Bagikan PDF</string>
+    <string name="pdf_export_saved_msg">Laporan PDF %1$s berhasil disimpan untuk Dinas Pendidikan.</string>
+    <string name="pdf_export_shared_msg">Laporan PDF %1$s siap dibagikan ke Dinas Pendidikan.</string>
+    <string name="pdf_export_error_msg">Gagal membuat dokumen PDF: %1$s</string>
+
+    <!-- Firebase Cloud Messaging (FCM) Real-Time Staff Alerts -->
+    <string name="fcm_channel_new_name">Pengaduan Baru Sekolah</string>
+    <string name="fcm_channel_new_desc">Notifikasi real-time untuk Guru dan Kepala Sekolah saat ada pengaduan baru masuk.</string>
+    <string name="fcm_channel_urgent_name">Darurat Anak &amp; Prioritas Rentan</string>
+    <string name="fcm_channel_urgent_desc">Peringatan prioritas tinggi untuk aduan Darurat TPPK dan Kelompok Rentan (LAKSA+).</string>
+    <string name="fcm_status_active_title">Notifikasi Real-Time Staf (FCM) Aktif</string>
+    <string name="fcm_status_active_desc">Perangkat terdaftar pada topik staf sekolah (%1$s) untuk menerima peringatan pengaduan baru secara instan.</string>
+    <string name="fcm_status_syncing_title">Menghubungkan Firebase Cloud Messaging…</string>
+    <string name="fcm_status_permission_title">Izin Notifikasi Perangkat Belum Aktif</string>
+    <string name="fcm_status_permission_desc">Aktifkan izin notifikasi Android agar Guru &amp; Kepala Sekolah langsung menerima pemberitahuan saat ada pengaduan baru.</string>
+    <string name="fcm_enable_permission_btn">Aktifkan Notifikasi</string>
+
+    <!-- Global Search Bar (Guru / Staff Dashboard & Archive) -->
+    <string name="search_global_title">Pencarian Global Arsip Pengaduan</string>
+    <string name="search_placeholder_all">Cari tanggal (27/11/2026), nama pelapor, atau kata kunci…</string>
+    <string name="search_placeholder_reporter">Ketik nama pelapor, wali murid, atau kelas siswa…</string>
+    <string name="search_placeholder_keyword">Ketik kode tiket, kategori, lokasi, atau kata kunci isi…</string>
+    <string name="search_placeholder_date">Ketik tanggal (2026-11-27, 27/11/2026, November)…</string>
+    <string name="search_scope_all">Semua</string>
+    <string name="search_scope_reporter">Pelapor</string>
+    <string name="search_scope_keyword">Kata Kunci</string>
+    <string name="search_scope_date">Tanggal</string>
+    <string name="search_pick_date">Pilih Tanggal</string>
+    <string name="search_archived_only">Arsip Selesai</string>
+    <string name="search_clear_cd">Hapus pencarian</string>
+    <string name="search_match_count">%1$d dari %2$d laporan</string>
+    <string name="search_no_matches">Tidak ditemukan arsip pengaduan yang cocok dengan kata kunci atau tanggal tersebut.</string>
+    <string name="search_view_all_matches">Buka %1$d Laporan di Riwayat →</string>
+    <string name="search_apply_date">Terapkan</string>
+    <string name="search_clear_date">Hapus Tanggal</string>
+
+    <!-- In-App Privacy Policy & UU PDP (Google Play Compliance) -->
+    <string name="privacy_policy_action">Kebijakan Privasi &amp; UU PDP</string>
+    <string name="privacy_policy_title">Kebijakan Privasi &amp; Perlindungan Data</string>
+    <string name="privacy_policy_url">https://lapor.sdnungmongisidi1.sch.id/privacy-policy.html</string>
+    <string name="privacy_policy_intro">SI-PAKAINGE MONSA dikelola oleh UPTD SPF SD Negeri Unggulan Mongisidi 1 Makassar (NPSN 40313912) sesuai UU PDP No. 27 Tahun 2022.</string>
+    <string name="privacy_policy_sec_data_title">1. Data yang Dikumpulkan</string>
+    <string name="privacy_policy_sec_data_body">Nama, email akun terdaftar/Google, peran pengguna, isi pengaduan/aspirasi, lampiran foto/suara opsional, serta token notifikasi khusus staf sekolah. Tidak ada data yang dijual atau digunakan untuk iklan.</string>
+    <string name="privacy_policy_sec_perms_title">2. Izin Perangkat (Least Privilege)</string>
+    <string name="privacy_policy_sec_perms_body">Kamera &amp; mikrofon bersifat opsional saat mengambil bukti foto atau pesan suara. Pemilihan foto memakai Android Photo Picker tanpa meminta izin akses penuh galeri.</string>
+    <string name="privacy_policy_sec_security_title">3. Enkripsi &amp; Mode Anonim</string>
+    <string name="privacy_policy_sec_security_body">Komunikasi terenkripsi HTTPS/TLS, backup otomatis dinonaktifkan, akses Firestore dijaga aturan peran (RBAC) &amp; App Check, serta pelapor dapat menyamarkan identitas lewat Mode Anonim.</string>
+    <string name="privacy_policy_sec_deletion_title">4. Penghapusan Akun &amp; Data</string>
+    <string name="privacy_policy_sec_deletion_body">Permintaan penghapusan akun atau data dapat dikirim ke sdnungmongisidi1@gmail.com dari email terdaftar Anda dan diproses maksimal 7 hari kerja.</string>
+    <string name="privacy_policy_open_web">Buka Versi Web</string>
+    <string name="privacy_policy_close">Tutup</string>
+
+    <!-- Help & Guide ('Bantuan & Panduan') -->
+    <string name="help_guide_title">Bantuan &amp; Panduan</string>
+    <string name="help_guide_cd">Buka halaman Bantuan dan Panduan PDF</string>
+    <string name="help_guide_back_cd">Kembali ke Dashboard</string>
+    <string name="help_guide_version_badge">Panduan Resmi · %1$s</string>
+    <string name="help_guide_hero_title">Pusat Bantuan &amp; Manual Penggunaan</string>
+    <string name="help_guide_hero_desc">Unduh manual PDF resmi (A4) untuk Guru/TPPK/Kepala Sekolah maupun Orang Tua/Siswa agar operasional pelaporan berjalan lancar tanpa kendala.</string>
+    <string name="help_guide_filter_all">Semua Panduan</string>
+    <string name="help_guide_filter_guru">Guru &amp; Staf</string>
+    <string name="help_guide_filter_parent">Orang Tua &amp; Siswa</string>
+    <string name="help_guide_manuals_section_title">Unduhan Manual Resmi (Format PDF A4)</string>
+    <string name="help_guide_recommended_badge">Disarankan</string>
+    <string name="help_guide_download_pdf">Unduh PDF</string>
+    <string name="help_guide_open_pdf">Buka / Bagikan</string>
+    <string name="help_guide_show_steps">Lihat Ringkasan Langkah (%1$d Bab)</string>
+    <string name="help_guide_hide_steps">Tutup Ringkasan (%1$d Bab)</string>
+    <string name="help_guide_faq_title">Solusi Cepat Kendala Operasional (FAQ)</string>
+    <string name="help_guide_helpdesk_title">Helpdesk Resmi Sekolah</string>
+    <string name="help_guide_helpdesk_hours">Jam Layanan: Senin – Sabtu, 07.30 – 14.00 WITA</string>
+    <string name="help_guide_helpdesk_email">Email Resmi: sdnungmongisidi1@gmail.com</string>
+    <string name="help_guide_saved_msg">Manual PDF (%1$s) berhasil disimpan ke perangkat Anda.</string>
+    <string name="help_guide_error_msg">Gagal memproses PDF panduan: %1$s</string>
+
+    <!-- Animated Complaint Status Transitions -->
+    <string name="status_transition_banner">Status diperbarui: %1$s</string>
+    <string name="status_step_waiting">Diterima</string>
+    <string name="status_step_verified">Verifikasi</string>
+    <string name="status_step_in_progress">Ditangani</string>
+    <string name="status_step_completed">Selesai</string>
+    <string name="status_completed_done_label">Selesai Ditangani</string>
+
+    <!-- Voice Dictation in Complaint Form -->
+    <string name="cloud_voice_dictate_start">Dikte Suara</string>
+    <string name="cloud_voice_dictate_stop">Hentikan Dikte</string>
+    <string name="cloud_voice_dictate_listening">Mikrofon aktif — silakan diktekan keluhan Anda…</string>
+    <string name="cloud_voice_dictate_interim">Teks sementara: \"%1$s\"</string>
+    <string name="cloud_voice_dictate_hint">Ketuk Dikte Suara untuk mendiktekan keluhan langsung lewat mikrofon.</string>
+    <string name="cloud_voice_dictate_mic_denied">Izin mikrofon ditolak. Aktifkan izin mikrofon di pengaturan aplikasi untuk dikte suara.</string>
+    <string name="cloud_voice_dictate_unavailable">Layanan pengenal suara belum tersedia pada perangkat ini.</string>
+    <string name="cloud_voice_dictate_no_speech">Suara tidak terdengar jelas. Silakan coba berbicara lebih dekat ke mikrofon.</string>
+    <string name="cloud_voice_dictate_error">Gagal mengenali suara. Silakan coba lagi atau ketik manual.</string>
+    <string name="cloud_voice_dictate_cd">Aktifkan atau hentikan dikte suara untuk uraian keluhan</string>
 </resources>

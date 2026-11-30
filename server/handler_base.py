@@ -49,14 +49,21 @@ class SikolaHandlerBase(BaseHTTPRequestHandler):
     def send_csp_header(self):
         self.send_header("Content-Security-Policy", self.CSP_POLICY)
 
-    # Selalu diizinkan: APK Capacitor & halaman lokal saat pengembangan.
-    ALWAYS_ALLOWED_ORIGINS = {"capacitor://localhost", "https://localhost", "http://localhost"}
+    # Selalu diizinkan: WebViewAssetLoader Android native, APK Capacitor, & host lokal.
+    ALWAYS_ALLOWED_ORIGINS = {
+        "https://appassets.androidplatform.net",
+        "capacitor://localhost",
+        "https://localhost",
+        "http://localhost",
+    }
 
     def send_cors_headers(self):
         """CORS default KETAT (K6): tanpa izin lintas-origin kecuali di-whitelist.
 
         Tanpa MONSA_CORS_ORIGINS, server tidak mengirim Access-Control-Allow-Origin
         sama sekali sehingga hanya same-origin yang dapat membaca respons API.
+        Wildcard '*' selalu diabaikan pada API terautentikasi agar origin asing
+        tidak dapat membaca respons lintas-origin.
         """
         allowed_raw = os.environ.get("MONSA_CORS_ORIGINS", "").strip()
         req_origin = (self.headers.get("Origin") or "").strip().rstrip("/")
@@ -65,18 +72,13 @@ class SikolaHandlerBase(BaseHTTPRequestHandler):
             return
 
         allow_list = set()
-        allow_any = False
         for item in allowed_raw.split(","):
             item = item.strip().rstrip("/")
-            if item == "*":
-                allow_any = True
-            elif item:
+            if item and item != "*":
                 allow_list.add(item)
         allow_list.update(self.ALWAYS_ALLOWED_ORIGINS)
 
-        if allow_any:
-            self.send_header("Access-Control-Allow-Origin", "*")
-        elif req_origin in allow_list:
+        if req_origin in allow_list:
             self.send_header("Access-Control-Allow-Origin", req_origin)
             self.send_header("Vary", "Origin")
         else:

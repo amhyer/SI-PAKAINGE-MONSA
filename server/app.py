@@ -172,6 +172,8 @@ class SikolaHandler(HandlerPublic, HandlerReports, HandlerComplaints,
             return self.handle_change_password(body)
         if path == "/api/auth/demo-switch":
             return self.handle_demo_switch(body)
+        if path == "/api/admin/users":
+            return self.handle_admin_create_user(body, qs)
         if path.startswith("/api/admin/users/") and path.endswith("/reset-password"):
             return self.handle_admin_reset_password(path.strip("/").split("/")[3], body)
         if path == "/api/complaints":
