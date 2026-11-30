@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Manifest tambahan khusus build DEBUG (dev only).
+     Izinkan HTTP cleartext agar APK debug bisa memuat server lokal di 10.0.2.2.
+     TIDAK ikut build release. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:usesCleartextTraffic="true"
+        tools:replace="android:usesCleartextTraffic" />
+</manifest>

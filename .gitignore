@@ -23,6 +23,8 @@ frontend/.env.local
 release.keystore
 keystore.properties
 key.properties
+# --- Firebase (dev placeholder; gunakan file asli untuk produksi) ---
+google-services.json
 
 # --- Database (termasuk WAL/SHM; data produksi tidak masuk versi) ---
 server/*.db
