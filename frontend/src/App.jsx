@@ -5,7 +5,6 @@ import {
   ClipboardList,
   UserCircle2,
   Bot,
-  Wifi,
   WifiOff,
   Phone,
   MapPin,
@@ -80,7 +79,12 @@ import HelpGuidePage from './components/HelpGuidePage';
 import AppSpecsModal from './components/AppSpecsModal';
 import ChatbotDrawer from './components/ChatbotDrawer';
 import FacilityQrScannerModal from './components/FacilityQrScannerModal';
+import {
+  HeaderConnectivityIndicator,
+  PersistentOfflineHeaderBar,
+} from './components/HeaderConnectivityIndicator';
 import { ToastBanner } from './components/ConfirmModal';
+import { deriveConnectivityStatus } from './utils/firestoreConnectivity';
 import { parseFacilityQrPayload } from './utils/facilityQr';
 import {
   buildStatusUpdateNotificationPayload,
@@ -215,6 +219,10 @@ export default function App() {
     () => loadOfflineComplaints('firestore_school').items
   );
   const [firestoreUserComplaints, setFirestoreUserComplaints] = useState([]);
+  const [firestoreSyncMeta, setFirestoreSyncMeta] = useState({
+    fromCache: false,
+    loaded: false,
+  });
   const [firestoreLoading, setFirestoreLoading] = useState(false);
   const [schoolComplaintsLoading, setSchoolComplaintsLoading] = useState(false);
   const prevFirestorePendingCountRef = useRef(0);
@@ -258,6 +266,14 @@ export default function App() {
   const activeFirestoreList = isFirebaseStaff ? firestoreComplaints : firestoreUserComplaints;
   const firestorePendingWrites = activeFirestoreList.filter((item) => item?.has_pending_writes);
   const totalQueuedOfflineCount = offlineCount + firestorePendingWrites.length;
+  const headerConnectivityStatus = deriveConnectivityStatus({
+    isOnline,
+    firestoreFromCache: firestoreSyncMeta.fromCache,
+    firestoreSnapshotLoaded: firestoreSyncMeta.loaded && isFirebaseUser,
+    firestorePendingCount: firestorePendingWrites.length,
+    indexedDbPendingCount: offlineCount,
+    isSyncingIndexedDb: isSyncingOffline,
+  });
   const trackComplaints = (() => {
     if (!isFirebaseUser) return complaints;
     const merged = new Map();
@@ -366,6 +382,7 @@ export default function App() {
     setComplaints([]);
     setFirestoreComplaints([]);
     setFirestoreUserComplaints([]);
+    setFirestoreSyncMeta({ fromCache: false, loaded: false });
     setFirestoreNotifLogs([]);
     setLiveFcmNotification(null);
     seenFirestoreNotifIdsRef.current = new Set();
@@ -781,8 +798,12 @@ export default function App() {
       setFirestoreLoading(true);
     }
     const unsubscribe = subscribeAllSchoolComplaintsFirestore(
-      (items) => {
+      (items, meta) => {
         setFirestoreComplaints(items);
+        setFirestoreSyncMeta({
+          fromCache: Boolean(meta?.fromCache),
+          loaded: true,
+        });
         const saved = saveOfflineComplaints(items, 'firestore_school');
         setOfflineHistoryCachedAt(saved.cachedAt);
         setFirestoreLoading(false);
@@ -797,6 +818,7 @@ export default function App() {
   useEffect(() => {
     if (!isFirebaseUser || !user?.uid) {
       setFirestoreUserComplaints([]);
+      setFirestoreSyncMeta({ fromCache: false, loaded: false });
       return undefined;
     }
     const cacheKey = `firestore_user_${user.uid}`;
@@ -807,8 +829,14 @@ export default function App() {
     }
     const unsubscribe = subscribeUserComplaintsFirestore(
       user.uid,
-      (items) => {
+      (items, meta) => {
         setFirestoreUserComplaints(items);
+        if (!isFirebaseStaff) {
+          setFirestoreSyncMeta({
+            fromCache: Boolean(meta?.fromCache),
+            loaded: true,
+          });
+        }
         const saved = saveOfflineComplaints(items, cacheKey);
         setOfflineHistoryCachedAt(saved.cachedAt);
       },
@@ -817,7 +845,7 @@ export default function App() {
       }
     );
     return () => unsubscribe();
-  }, [isFirebaseUser, user?.uid]);
+  }, [isFirebaseUser, isFirebaseStaff, user?.uid]);
 
   useEffect(() => {
     const prevCount = prevFirestorePendingCountRef.current;
@@ -1204,16 +1232,20 @@ export default function App() {
                 <LogIn className="w-3 h-3" /> Masuk
               </button>
             )}
-            <span
-              className={`text-[10px] font-bold px-2 py-1 rounded-full flex items-center gap-1 ${
-                isOnline ? 'bg-emerald-500/20 text-emerald-200' : 'bg-amber-500/25 text-amber-200'
-              }`}
-            >
-              {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
-            </span>
+            <HeaderConnectivityIndicator
+              status={headerConnectivityStatus}
+              hasFirestoreSession={isFirebaseUser}
+              onVerifySync={async () => {
+                if (isFirebaseUser) {
+                  await waitForFirestorePendingWrites().catch(() => {});
+                }
+                await syncOfflineReports();
+                showToast('Sinkronisasi data dengan Cloud Firestore terverifikasi.');
+              }}
+            />
           </div>
         </div>
+        <PersistentOfflineHeaderBar status={headerConnectivityStatus} />
       </header>
 
       {!isOnline && (

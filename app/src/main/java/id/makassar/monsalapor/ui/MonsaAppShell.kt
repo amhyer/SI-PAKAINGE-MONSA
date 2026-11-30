@@ -72,10 +72,12 @@ import com.google.firebase.auth.auth
 import id.makassar.monsalapor.R
 import id.makassar.monsalapor.data.MonsaFirestoreRepository
 import id.makassar.monsalapor.data.SchoolRole
+import id.makassar.monsalapor.firebase.ConnectivityObserver
 import id.makassar.monsalapor.firebase.FcmRegistrationState
 import id.makassar.monsalapor.firebase.MonsaFcmManager
 import id.makassar.monsalapor.firebase.MonsaNotificationChannels
 import id.makassar.monsalapor.firebase.authStateFlow
+import id.makassar.monsalapor.firebase.resolveHeaderConnectivityState
 import id.makassar.monsalapor.firebase.signOutWithCleanup
 import id.makassar.monsalapor.ui.ai.GeminiAssistantViewModel
 import id.makassar.monsalapor.ui.ai.GeminiHubScreen
@@ -274,6 +276,7 @@ private fun AuthenticatedMonsaShell(
     var showNotificationsSheet by rememberSaveable { mutableStateOf(false) }
     var showStaffRoleSheet by rememberSaveable { mutableStateOf(false) }
     var showHelpGuide by rememberSaveable { mutableStateOf(false) }
+    var showConnectivityDialog by rememberSaveable { mutableStateOf(false) }
     var jumpToHistoryToken by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(user.uid, pendingRegDisplayName, pendingRegRoleLabel) {
@@ -305,6 +308,16 @@ private fun AuthenticatedMonsaShell(
     )
 
     val userRole by complaintsViewModel.userRole.collectAsStateWithLifecycle()
+    val firestoreSyncSnapshot by complaintsViewModel.firestoreSyncSnapshot.collectAsStateWithLifecycle()
+    val isNetworkOnline by remember(context) {
+        ConnectivityObserver.observeIsOnline(context)
+    }.collectAsStateWithLifecycle(initialValue = ConnectivityObserver.isCurrentlyOnline(context))
+    val connectivityState = remember(isNetworkOnline, firestoreSyncSnapshot) {
+        resolveHeaderConnectivityState(
+            isNetworkOnline = isNetworkOnline,
+            syncSnapshot = firestoreSyncSnapshot,
+        )
+    }
     val notificationsState by notifierViewModel.notificationsState.collectAsStateWithLifecycle()
     val unreadCount by notifierViewModel.unreadCount.collectAsStateWithLifecycle()
     val activeBanner by notifierViewModel.activeBanner.collectAsStateWithLifecycle()
@@ -426,67 +439,72 @@ private fun AuthenticatedMonsaShell(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val accountLabel = user.displayName?.takeIf { it.isNotBlank() }
-                                ?: user.email?.takeIf { it.isNotBlank() }
-                                ?: stringResource(R.string.school_subtitle)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (userRole.isStaff) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                                        modifier = Modifier.testTag("topbar_role_badge"),
-                                    ) {
-                                        Text(
-                                            text = userRole.shortBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                        )
-                                    }
-                                }
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                            actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        title = {
+                            Column {
                                 Text(
-                                    text = accountLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val accountLabel = user.displayName?.takeIf { it.isNotBlank() }
+                                    ?: user.email?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(R.string.school_subtitle)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (userRole.isStaff) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.testTag("topbar_role_badge"),
+                                        ) {
+                                            Text(
+                                                text = userRole.shortBadge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = accountLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        if (userRole.canManageStaff) {
-                            IconButton(
-                                onClick = { showStaffRoleSheet = true },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("manage_staff_roles_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ManageAccounts,
-                                    contentDescription = stringResource(R.string.staff_manage_cd),
-                                )
+                        },
+                        actions = {
+                            HeaderConnectivityChip(
+                                state = connectivityState,
+                                onClick = { showConnectivityDialog = true },
+                            )
+                            if (userRole.canManageStaff) {
+                                IconButton(
+                                    onClick = { showStaffRoleSheet = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("manage_staff_roles_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ManageAccounts,
+                                        contentDescription = stringResource(R.string.staff_manage_cd),
+                                    )
+                                }
                             }
-                        }
                         IconButton(
                             onClick = { showHelpGuide = true },
                             modifier = Modifier
@@ -559,8 +577,13 @@ private fun AuthenticatedMonsaShell(
                                 contentDescription = stringResource(R.string.auth_sign_out_cd),
                             )
                         }
-                    },
-                )
+                        },
+                    )
+                    OfflineModeHeaderStrip(
+                        state = connectivityState,
+                        onClickDetails = { showConnectivityDialog = true },
+                    )
+                }
             },
             bottomBar = {
                 if (!useNavigationRail) {
@@ -717,6 +740,15 @@ private fun AuthenticatedMonsaShell(
         StaffRoleManagementSheet(
             viewModel = staffRoleViewModel,
             onDismiss = { showStaffRoleSheet = false },
+        )
+    }
+
+    if (showConnectivityDialog) {
+        ConnectivityStatusDialog(
+            state = connectivityState,
+            hasFirestoreSession = true,
+            onVerifySync = complaintsViewModel::verifyPendingWritesSync,
+            onDismiss = { showConnectivityDialog = false },
         )
     }
 

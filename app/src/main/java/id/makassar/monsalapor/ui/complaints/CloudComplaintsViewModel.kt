@@ -14,6 +14,7 @@ import id.makassar.monsalapor.data.ComplaintSubmission
 import id.makassar.monsalapor.data.MonsaFirestoreRepository
 import id.makassar.monsalapor.data.SchoolRole
 import id.makassar.monsalapor.data.UiState
+import id.makassar.monsalapor.firebase.FirestoreSyncSnapshot
 import id.makassar.monsalapor.firebase.MonsaFirestoreProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -173,6 +174,22 @@ class CloudComplaintsViewModel(
                 initialValue = 0,
             )
 
+    val firestoreSyncSnapshot: StateFlow<FirestoreSyncSnapshot> =
+        combine(
+            repository.observeComplaintsSyncMetadata(currentUserId),
+            pendingOfflineCount,
+        ) { meta, activePendingCount ->
+            val combinedPending = maxOf(meta.pendingWritesCount, activePendingCount)
+            meta.copy(
+                hasPendingWrites = meta.hasPendingWrites || combinedPending > 0,
+                pendingWritesCount = combinedPending,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = FirestoreSyncSnapshot(),
+        )
+
     private var lastObservedPendingCount: Int = 0
 
     init {
@@ -184,6 +201,20 @@ class CloudComplaintsViewModel(
                 }
                 lastObservedPendingCount = count
             }
+        }
+    }
+
+    fun verifyPendingWritesSync() {
+        viewModelScope.launch {
+            val result = repository.waitForPendingWrites()
+            result.fold(
+                onSuccess = {
+                    _feedbackMessage.value = "Seluruh data pengaduan tersinkronisasi dengan Cloud Firestore."
+                },
+                onFailure = {
+                    _feedbackMessage.value = "Sinkronisasi akan dilanjutkan otomatis saat koneksi stabil."
+                },
+            )
         }
     }
 

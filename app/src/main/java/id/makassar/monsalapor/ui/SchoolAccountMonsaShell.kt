@@ -65,10 +65,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import id.makassar.monsalapor.R
 import id.makassar.monsalapor.data.SchoolRole
+import id.makassar.monsalapor.firebase.ConnectivityObserver
 import id.makassar.monsalapor.firebase.onGoogleSignInClicked
+import id.makassar.monsalapor.firebase.resolveHeaderConnectivityState
 import id.makassar.monsalapor.ui.auth.AdminSessionTimeoutGuard
 import id.makassar.monsalapor.ui.auth.SchoolAccountSession
 import id.makassar.monsalapor.ui.help.HelpGuideScreen
@@ -108,8 +111,16 @@ internal fun SchoolAccountMonsaShell(
 
     var selectedTab by rememberSaveable { mutableStateOf(MonsaTab.PORTAL) }
     var showHelpGuide by rememberSaveable { mutableStateOf(false) }
+    var showConnectivityDialog by rememberSaveable { mutableStateOf(false) }
     var isLinkingGoogle by remember { mutableStateOf(false) }
     var googleLinkError by remember { mutableStateOf<String?>(null) }
+
+    val isNetworkOnline by remember(context) {
+        ConnectivityObserver.observeIsOnline(context)
+    }.collectAsStateWithLifecycle(initialValue = ConnectivityObserver.isCurrentlyOnline(context))
+    val connectivityState = remember(isNetworkOnline) {
+        resolveHeaderConnectivityState(isNetworkOnline = isNetworkOnline)
+    }
 
     val mapsViewModel: SchoolMapsViewModel = viewModel(
         key = "maps_school_${session.uid}",
@@ -183,50 +194,55 @@ internal fun SchoolAccountMonsaShell(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.testTag("topbar_role_badge"),
-                                ) {
-                                    Text(
-                                        text = session.role.shortBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                    )
-                                }
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                            actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        title = {
+                            Column {
                                 Text(
-                                    text = session.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        modifier = Modifier.testTag("topbar_role_badge"),
+                                    ) {
+                                        Text(
+                                            text = session.role.shortBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = session.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        IconButton(
+                        },
+                        actions = {
+                            HeaderConnectivityChip(
+                                state = connectivityState,
+                                onClick = { showConnectivityDialog = true },
+                            )
+                            IconButton(
                             onClick = { showHelpGuide = true },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -272,8 +288,13 @@ internal fun SchoolAccountMonsaShell(
                                 contentDescription = stringResource(R.string.auth_sign_out_cd),
                             )
                         }
-                    },
-                )
+                        },
+                    )
+                    OfflineModeHeaderStrip(
+                        state = connectivityState,
+                        onClickDetails = { showConnectivityDialog = true },
+                    )
+                }
             },
             bottomBar = {
                 if (!useNavigationRail) {
@@ -392,6 +413,15 @@ internal fun SchoolAccountMonsaShell(
                 }
             }
         }
+    }
+
+    if (showConnectivityDialog) {
+        ConnectivityStatusDialog(
+            state = connectivityState,
+            hasFirestoreSession = false,
+            onVerifySync = null,
+            onDismiss = { showConnectivityDialog = false },
+        )
     }
 
     AdminSessionTimeoutGuard(

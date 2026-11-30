@@ -394,4 +394,29 @@
     <string name="cloud_voice_dictate_no_speech">Suara tidak terdengar jelas. Silakan coba berbicara lebih dekat ke mikrofon.</string>
     <string name="cloud_voice_dictate_error">Gagal mengenali suara. Silakan coba lagi atau ketik manual.</string>
     <string name="cloud_voice_dictate_cd">Aktifkan atau hentikan dikte suara untuk uraian keluhan</string>
+
+    <!-- Persistent App Header Connectivity & Offline Mode Indicator -->
+    <string name="connectivity_offline_chip">Offline Mode</string>
+    <string name="connectivity_syncing_chip">Sinkron (%1$d)</string>
+    <string name="connectivity_online_chip">Online</string>
+    <string name="connectivity_offline_cd">Offline Mode aktif. %1$d laporan dalam antrean sinkronisasi Firestore. Ketuk untuk detail.</string>
+    <string name="connectivity_syncing_cd">Menyinkronkan %1$d laporan ke Cloud Firestore. Ketuk untuk detail.</string>
+    <string name="connectivity_online_cd">Terhubung online dan tersinkronisasi dengan Cloud Firestore. Ketuk untuk detail.</string>
+    <string name="connectivity_strip_offline">Offline Mode · Cache persisten Firestore aktif — Anda tetap dapat membaca &amp; mengirim laporan.</string>
+    <string name="connectivity_strip_offline_queued">Offline Mode · %1$d laporan tersimpan di antrean Firestore dan akan sinkron otomatis saat online.</string>
+    <string name="connectivity_strip_syncing">Menyinkronkan %1$d laporan dari antrean offline ke Cloud Firestore…</string>
+    <string name="connectivity_dialog_offline_title">Aplikasi Berjalan dalam Offline Mode</string>
+    <string name="connectivity_dialog_syncing_title">Sinkronisasi Cloud Firestore Berjalan</string>
+    <string name="connectivity_dialog_online_title">Terhubung &amp; Tersinkronisasi Cloud</string>
+    <string name="connectivity_dialog_offline_body">Tidak ada koneksi internet aktif atau data sedang dimuat dari cache lokal Firestore. Pengaduan baru tetap dapat dikirim dan akan tersinkronisasi otomatis ketika jaringan kembali.</string>
+    <string name="connectivity_dialog_syncing_body">Koneksi internet kembali aktif. Firestore sedang mengunggah %1$d laporan yang tertunda ke server sekolah secara otomatis.</string>
+    <string name="connectivity_dialog_online_body">Koneksi internet stabil dan seluruh data pengaduan Anda telah tersinkronisasi dengan Cloud Firestore.</string>
+    <string name="connectivity_dialog_network_row">Jaringan Perangkat: %1$s</string>
+    <string name="connectivity_dialog_cache_row">Sumber Data Firestore: %1$s</string>
+    <string name="connectivity_dialog_queue_row">Antrean Belum Tersinkron: %1$d laporan</string>
+    <string name="connectivity_network_connected">Terhubung (Online)</string>
+    <string name="connectivity_network_disconnected">Terputus (Offline)</string>
+    <string name="connectivity_source_local_cache">Cache Persisten Lokal (Offline)</string>
+    <string name="connectivity_source_cloud_server">Server Cloud Firestore</string>
+    <string name="connectivity_dialog_verify_sync">Verifikasi Sinkronisasi</string>
 </resources>

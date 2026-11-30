@@ -13,6 +13,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import id.makassar.monsalapor.R
+import id.makassar.monsalapor.firebase.FirestoreSyncSnapshot
 import id.makassar.monsalapor.firebase.MonsaFirestoreProvider
 import id.makassar.monsalapor.firebase.OperationType
 import id.makassar.monsalapor.firebase.handleFirestoreError
@@ -317,6 +318,31 @@ class MonsaFirestoreRepository(
                 throw error
             }
     }
+
+    /**
+     * Observes Cloud Firestore's SnapshotMetadata (isFromCache & hasPendingWrites)
+     * in real time so the persistent header indicator reflects exact offline cache
+     * and pending-write synchronization state.
+     */
+    fun observeComplaintsSyncMetadata(userId: String): Flow<FirestoreSyncSnapshot> =
+        db.collection("users").document(userId).collection("complaints")
+            .snapshots(MetadataChanges.INCLUDE)
+            .map { snapshot ->
+                val pendingDocsCount = snapshot.documents.count { it.metadata.hasPendingWrites() }
+                FirestoreSyncSnapshot(
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites() || pendingDocsCount > 0,
+                    pendingWritesCount = pendingDocsCount,
+                    hasLoadedSnapshot = true,
+                )
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(FirestoreSyncSnapshot(isFromCache = true, hasLoadedSnapshot = true))
+            }
 
     suspend fun createComplaint(
         userId: String,
